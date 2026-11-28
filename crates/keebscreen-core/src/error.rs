@@ -31,6 +31,12 @@ pub enum Error {
 
     #[error("invalid option: {0}")]
     InvalidOption(&'static str),
+
+    #[error("HID error: {0}")]
+    Hid(String),
+
+    #[error("image error: {0}")]
+    Image(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

@@ -6,7 +6,12 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[features]
+# Native raw HID backend (transport::native). Not available on wasm.
+hidapi = ["dep:hidapi"]
+
 [dependencies]
+hidapi = { workspace = true, optional = true }
 image.workspace = true
 thiserror.workspace = true
 

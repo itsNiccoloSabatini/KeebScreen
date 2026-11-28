@@ -8,8 +8,9 @@
 //! `feed:0001`, and the interface number depends on which other QMK features
 //! are enabled.
 //!
-//! No backend exists yet. Planned: `hidapi` for native builds, WebHID for the
-//! wasm build.
+//! Backends: [`native`] (`hidapi`, feature `hidapi`) here; WebHID lives in
+//! the GUI's web build. Both only move reports: building and parsing them is
+//! done by [`crate::via`], [`crate::display`] and [`crate::device`].
 
 use std::time::Duration;
 
@@ -69,9 +70,76 @@ pub trait Transport {
     fn read(&mut self, timeout: Duration) -> Result<Option<Report>>;
 }
 
-// TODO: enumerate devices and open the interface with hidapi (native).
-// TODO: WebHID backend for the wasm build (`requestDevice` with a
-//       `usagePage: 0xFF60, usage: 0x61` filter).
+/// Native backend over `hidapi`.
+#[cfg(feature = "hidapi")]
+pub mod native {
+    use std::ffi::CString;
+    use std::time::Duration;
+
+    use hidapi::{HidApi, HidDevice};
+
+    use super::{HidInterfaceInfo, REPORT_SIZE, Report, Transport};
+    use crate::{Error, Result};
+
+    fn hid_err(e: &hidapi::HidError) -> Error {
+        Error::Hid(e.to_string())
+    }
+
+    /// Initialises hidapi (once per process).
+    pub fn api() -> Result<HidApi> {
+        HidApi::new().map_err(|e| hid_err(&e))
+    }
+
+    /// Re-enumerates and returns the QMK raw HID interfaces.
+    pub fn list_raw_hid(api: &mut HidApi) -> Result<Vec<HidInterfaceInfo>> {
+        api.refresh_devices().map_err(|e| hid_err(&e))?;
+        let all = api.device_list().map(|d| HidInterfaceInfo {
+            path: d.path().to_string_lossy().into_owned(),
+            vendor_id: d.vendor_id(),
+            product_id: d.product_id(),
+            usage_page: d.usage_page(),
+            usage: d.usage(),
+            manufacturer: d.manufacturer_string().map(str::to_owned),
+            product: d.product_string().map(str::to_owned),
+            serial_number: d.serial_number().map(str::to_owned),
+        });
+        Ok(super::raw_hid_interfaces(all).collect())
+    }
+
+    /// An open raw HID interface.
+    pub struct HidapiTransport {
+        device: HidDevice,
+    }
+
+    impl HidapiTransport {
+        pub fn open(api: &HidApi, info: &HidInterfaceInfo) -> Result<Self> {
+            let path = CString::new(info.path.as_str())
+                .map_err(|_| Error::InvalidOption("HID path contains a NUL byte"))?;
+            let device = api.open_path(&path).map_err(|e| hid_err(&e))?;
+            Ok(Self { device })
+        }
+    }
+
+    impl Transport for HidapiTransport {
+        fn write(&mut self, report: &Report) -> Result<()> {
+            // hidapi wants the report ID first; QMK raw HID has none (0).
+            let mut buf = [0u8; REPORT_SIZE + 1];
+            buf[1..].copy_from_slice(report);
+            self.device.write(&buf).map_err(|e| hid_err(&e))?;
+            Ok(())
+        }
+
+        fn read(&mut self, timeout: Duration) -> Result<Option<Report>> {
+            let mut buf = [0u8; REPORT_SIZE];
+            let ms = i32::try_from(timeout.as_millis()).unwrap_or(i32::MAX);
+            let n = self
+                .device
+                .read_timeout(&mut buf, ms)
+                .map_err(|e| hid_err(&e))?;
+            Ok((n > 0).then_some(buf))
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

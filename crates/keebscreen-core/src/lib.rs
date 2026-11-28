@@ -10,6 +10,7 @@ pub mod device;
 pub mod display;
 pub mod dump;
 mod error;
+pub mod export;
 mod font;
 mod frame;
 pub mod ssd1306;
