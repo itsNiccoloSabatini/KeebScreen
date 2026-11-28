@@ -1,6 +1,6 @@
 [package]
 name = "keebscreen-core"
-description = "Frame model, SSD1306 encoding, dithering and HID protocol for KeebScreen"
+description = "Frames, SSD1306 encoding, dithering and raw HID protocols for KeebScreen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

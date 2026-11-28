@@ -1,12 +1,16 @@
 # KeebScreen
 
-> Configure the display on your QMK/Vial keyboard at runtime — upload images,
-> animations and text over USB, no reflashing needed.
+> One app for your QMK/Vial keyboard: upload images and animations to its
+> display at runtime, and (later) configure its keymap, without reflashing.
 
 KeebScreen talks to the keyboard over **raw HID**, the same USB channel used
-by VIA and Vial. Its messages ride on the VIA "custom value" commands under a
-dedicated channel, so **Vial keeps working** for keymaps and macros while
-KeebScreen manages the screen.
+by VIA and Vial. Display messages ride on the VIA "custom value" commands
+under a dedicated channel, so **Vial keeps working** alongside it.
+
+The app grows in phases — display, keymap reading, keymap editing, advanced
+features — and only shows what the connected keyboard supports: a Vial board
+without a screen gets the keymap section, a board with the `keebscreen`
+firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 
 ## Status
 
@@ -16,7 +20,8 @@ KeebScreen manages the screen.
   the original bitmap from *your own* firmware backup;
 - the core 1-bit frame model, SSD1306 page encoding and image dithering
   (`keebscreen convert`: Floyd–Steinberg, Atkinson or threshold);
-- a draft of the [raw HID protocol](docs/protocol.md).
+- a draft of the [raw HID protocol](docs/protocol.md), and the type skeleton
+  of the transport, VIA/Vial and display modules in `keebscreen-core`.
 
 Scope for v1: monochrome 1-bit displays only (SSD1306, SH1106) on QMK/Vial.
 No color LCDs, no ZMK/KMK.
@@ -30,7 +35,8 @@ KeebScreen has two halves:
    SSD1306-like OLED. It answers the protocol, stores uploaded frames and
    draws them.
 2. **Host tool** (`crates/`, Rust)
-   - `keebscreen-core` — frames, SSD1306 format, dithering, protocol;
+   - `keebscreen-core` — frames, SSD1306 format, dithering, raw HID
+     transport, VIA/Vial and display protocols, capability detection;
    - `keebscreen-cli` — the `keebscreen` binary;
    - `keebscreen-gui` — *planned*: egui app, native (`hidapi`) and in the
      browser (wasm + WebHID).
@@ -43,7 +49,7 @@ crates/            Rust host tool (core + CLI)
 firmware/modules/  QMK community module `keebscreen`
 firmware/vial-qmk/ upstream vial-qmk, git submodule (untouched)
 boards/<name>/     per-device QMK profiles, symlinked into vial-qmk/keyboards
-docs/              protocol specification and notes
+docs/              roadmap, protocol specification and notes
 ```
 
 ## Reference device
