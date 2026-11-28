@@ -1,0 +1,16 @@
+[package]
+name = "keebdisplay-cli"
+description = "Command-line tool for KeebDisplay"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "keebdisplay"
+path = "src/main.rs"
+
+[dependencies]
+keebdisplay-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true

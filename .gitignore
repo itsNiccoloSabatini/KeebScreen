@@ -1,0 +1,18 @@
+# Rust
+/target/
+**/*.rs.bk
+
+# devenv / direnv
+.devenv*
+devenv.local.nix
+.direnv/
+.pre-commit-config.yaml
+
+# Firmware backups and third-party assets (trademarks!) — never commit
+/backups/
+/assets/private/
+
+# Build outputs
+*.uf2
+*.hex
+/dist/
