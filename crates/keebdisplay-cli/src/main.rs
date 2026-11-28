@@ -1,11 +1,68 @@
-use clap::Parser;
+mod dump;
+
+use clap::{Parser, Subcommand};
 
 /// Configure the display on your QMK/Vial keyboard at runtime.
 #[derive(Parser)]
 #[command(name = "keebdisplay", version, about)]
-struct Cli {}
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Analyse firmware dumps to find and recover bitmaps.
+    #[command(subcommand)]
+    Dump(dump::DumpCommand),
+}
 
 fn main() -> anyhow::Result<()> {
-    let _cli = Cli::parse();
-    Ok(())
+    match Cli::parse().command {
+        Command::Dump(cmd) => dump::run(cmd),
+    }
+}
+
+/// Parses a byte offset or length: decimal or `0x`-prefixed hex, `_` allowed.
+pub(crate) fn parse_offset(s: &str) -> Result<usize, String> {
+    let clean = s.replace('_', "");
+    let parsed = match clean
+        .strip_prefix("0x")
+        .or_else(|| clean.strip_prefix("0X"))
+    {
+        Some(hex) => usize::from_str_radix(hex, 16),
+        None => clean.parse(),
+    };
+    parsed.map_err(|e| format!("invalid number '{s}': {e}"))
+}
+
+pub(crate) fn parse_rotation(s: &str) -> Result<keebdisplay_core::Rotation, String> {
+    let degrees: u32 = s.parse().map_err(|_| format!("invalid rotation '{s}'"))?;
+    keebdisplay_core::Rotation::from_degrees(degrees).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use clap::CommandFactory;
+
+    #[test]
+    fn cli_definition_is_valid() {
+        Cli::command().debug_assert();
+    }
+
+    #[test]
+    fn offsets() {
+        assert_eq!(parse_offset("1234"), Ok(1234));
+        assert_eq!(parse_offset("0x1A2b"), Ok(0x1a2b));
+        assert_eq!(parse_offset("0x10_0000"), Ok(0x10_0000));
+        assert!(parse_offset("0xZZ").is_err());
+        assert!(parse_offset("-1").is_err());
+    }
+
+    #[test]
+    fn rotations() {
+        assert!(parse_rotation("90").is_ok());
+        assert!(parse_rotation("45").is_err());
+    }
 }

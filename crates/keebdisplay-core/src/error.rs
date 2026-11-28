@@ -1,0 +1,34 @@
+use thiserror::Error;
+
+/// Errors produced by `keebdisplay-core`.
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum Error {
+    #[error("frame dimensions must be non-zero (got {width}x{height})")]
+    EmptyFrame { width: u32, height: u32 },
+
+    #[error("pixel buffer has {actual} entries, expected {expected} for the given dimensions")]
+    PixelCountMismatch { expected: usize, actual: usize },
+
+    #[error("SSD1306 buffer has {actual} bytes, expected {expected} for {width}x{height}")]
+    BufferLengthMismatch {
+        width: u32,
+        height: u32,
+        expected: usize,
+        actual: usize,
+    },
+
+    #[error("invalid rotation {0}° (expected 0, 90, 180 or 270)")]
+    InvalidRotation(u32),
+
+    #[error("range {offset:#x}+{len:#x} is outside the {size:#x}-byte input")]
+    OutOfRange {
+        offset: usize,
+        len: usize,
+        size: usize,
+    },
+
+    #[error("invalid option: {0}")]
+    InvalidOption(&'static str),
+}
+
+pub type Result<T, E = Error> = std::result::Result<T, E>;

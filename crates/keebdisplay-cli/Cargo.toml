@@ -14,3 +14,4 @@ path = "src/main.rs"
 keebdisplay-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
+image.workspace = true
