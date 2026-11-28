@@ -1,17 +1,17 @@
 [package]
-name = "keebdisplay-cli"
-description = "Command-line tool for KeebDisplay"
+name = "keebscreen-cli"
+description = "Command-line tool for KeebScreen"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
 [[bin]]
-name = "keebdisplay"
+name = "keebscreen"
 path = "src/main.rs"
 
 [dependencies]
-keebdisplay-core.workspace = true
+keebscreen-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
 image.workspace = true

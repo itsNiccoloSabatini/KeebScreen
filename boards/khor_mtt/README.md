@@ -1,6 +1,6 @@
 # KHOR x MTT Macropad
 
-Board profile for the first KeebDisplay reference device. It is linked into
+Board profile for the first KeebScreen reference device. It is linked into
 `firmware/vial-qmk/keyboards/khor_mtt` with `just link`.
 
 > No source code or keyboard definition for this board is public. Everything

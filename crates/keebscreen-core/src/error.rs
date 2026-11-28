@@ -1,6 +1,6 @@
 use thiserror::Error;
 
-/// Errors produced by `keebdisplay-core`.
+/// Errors produced by `keebscreen-core`.
 #[derive(Debug, Error, PartialEq, Eq)]
 pub enum Error {
     #[error("frame dimensions must be non-zero (got {width}x{height})")]

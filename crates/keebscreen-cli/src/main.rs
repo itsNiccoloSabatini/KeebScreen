@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand};
 
 /// Configure the display on your QMK/Vial keyboard at runtime.
 #[derive(Parser)]
-#[command(name = "keebdisplay", version, about)]
+#[command(name = "keebscreen", version, about)]
 struct Cli {
     #[command(subcommand)]
     command: Command,
@@ -40,9 +40,9 @@ pub(crate) fn parse_offset(s: &str) -> Result<usize, String> {
     parsed.map_err(|e| format!("invalid number '{s}': {e}"))
 }
 
-pub(crate) fn parse_rotation(s: &str) -> Result<keebdisplay_core::Rotation, String> {
+pub(crate) fn parse_rotation(s: &str) -> Result<keebscreen_core::Rotation, String> {
     let degrees: u32 = s.parse().map_err(|_| format!("invalid rotation '{s}'"))?;
-    keebdisplay_core::Rotation::from_degrees(degrees).map_err(|e| e.to_string())
+    keebscreen_core::Rotation::from_degrees(degrees).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]

@@ -1,21 +1,21 @@
-# KeebDisplay
+# KeebScreen
 
 > Configure the display on your QMK/Vial keyboard at runtime — upload images,
 > animations and text over USB, no reflashing needed.
 
-KeebDisplay talks to the keyboard over **raw HID**, the same USB channel used
+KeebScreen talks to the keyboard over **raw HID**, the same USB channel used
 by VIA and Vial. Its messages ride on the VIA "custom value" commands under a
 dedicated channel, so **Vial keeps working** for keymaps and macros while
-KeebDisplay manages the screen.
+KeebScreen manages the screen.
 
 ## Status
 
 🚧 **Early work in progress.** Nothing talks to a keyboard yet. What exists today:
 
-- firmware-dump analysis (`keebdisplay dump render|extract`) to find and recover
+- firmware-dump analysis (`keebscreen dump render|extract`) to find and recover
   the original bitmap from *your own* firmware backup;
 - the core 1-bit frame model, SSD1306 page encoding and image dithering
-  (`keebdisplay convert`: Floyd–Steinberg, Atkinson or threshold);
+  (`keebscreen convert`: Floyd–Steinberg, Atkinson or threshold);
 - a draft of the [raw HID protocol](docs/protocol.md).
 
 Scope for v1: monochrome 1-bit displays only (SSD1306, SH1106) on QMK/Vial.
@@ -23,15 +23,16 @@ No color LCDs, no ZMK/KMK.
 
 ## Architecture
 
-KeebDisplay has two halves:
+KeebScreen has two halves:
 
-1. **Firmware module** (`firmware/module/`, C) — a generic QMK/Vial module you
-   add to any keymap whose board has an SSD1306-like OLED. It answers the
-   protocol, stores uploaded frames and draws them.
+1. **Firmware module** `keebscreen` (`firmware/modules/keebscreen/`, C) — a
+   generic QMK/Vial community module you add to any keymap whose board has an
+   SSD1306-like OLED. It answers the protocol, stores uploaded frames and
+   draws them.
 2. **Host tool** (`crates/`, Rust)
-   - `keebdisplay-core` — frames, SSD1306 format, dithering, protocol;
-   - `keebdisplay-cli` — the `keebdisplay` binary;
-   - `keebdisplay-gui` — *planned*: egui app, native (`hidapi`) and in the
+   - `keebscreen-core` — frames, SSD1306 format, dithering, protocol;
+   - `keebscreen-cli` — the `keebscreen` binary;
+   - `keebscreen-gui` — *planned*: egui app, native (`hidapi`) and in the
      browser (wasm + WebHID).
 
 Everything tied to a specific device lives in `boards/<name>/`; the core, the
@@ -39,7 +40,7 @@ protocol and the firmware module stay generic.
 
 ```text
 crates/            Rust host tool (core + CLI)
-firmware/module/   generic QMK module (GPL)
+firmware/modules/  QMK community module `keebscreen` (GPL)
 firmware/vial-qmk/ upstream vial-qmk, git submodule (untouched)
 boards/<name>/     per-device QMK profiles, symlinked into vial-qmk/keyboards
 docs/              protocol specification and notes
@@ -72,7 +73,7 @@ just extract backups/<file>.bin 0x1a2b0 512 128   # save a region into assets/pr
 Convert an image for a 128×32 display:
 
 ```sh
-keebdisplay convert logo.png -W 128 -H 32 --dither atkinson --preview out.png --bin out.bin
+keebscreen convert logo.png -W 128 -H 32 --dither atkinson --preview out.png --bin out.bin
 ```
 
 `backups/` and `assets/private/` are git-ignored: logos found in vendor
@@ -95,8 +96,8 @@ The project uses two licenses, split by directory:
   [MIT](LICENSE-MIT) **or** [Apache-2.0](LICENSE-APACHE), at your option.
   The host tool is independent of QMK and can be reused freely, including in
   the browser build.
-- **Firmware module** (`firmware/module/`) is licensed
-  **GPL-2.0-or-later** ([LICENSE](firmware/module/LICENSE)), because it is
+- **Firmware module** (`firmware/modules/keebscreen/`) is licensed
+  **GPL-2.0-or-later** ([LICENSE](firmware/modules/keebscreen/LICENSE)), because it is
   compiled into and derived from QMK, which is GPL.
 
 Board profiles in `boards/` are QMK keyboard definitions and are likewise

@@ -1,10 +1,10 @@
-# KeebDisplay raw HID protocol — draft v0.1
+# KeebScreen raw HID protocol — draft v0.1
 
 > **Status: draft.** Nothing implements this yet. Field layouts may change
 > until protocol version 1.0; after that, the rules in
 > [Versioning](#versioning) apply.
 
-KeebDisplay uses QMK's raw HID interface, the same one VIA and Vial use. Its
+KeebScreen uses QMK's raw HID interface, the same one VIA and Vial use. Its
 messages are framed as VIA **custom value** commands on a dedicated channel,
 so they pass through the VIA/Vial dispatcher without disturbing it.
 
@@ -29,8 +29,8 @@ Offsets as seen by the firmware in `raw_hid_receive(data, 32)`.
 | Byte  | Field     | Description                                                                                                                                                                                             |
 | ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0     | `via_cmd` | `0x08` (`id_custom_get_value`) for queries, `0x07` (`id_custom_set_value`) for anything that changes state. If the response has `0xFF` (`id_unhandled`) here, nothing on the device handled the packet. |
-| 1     | `channel` | KeebDisplay channel, default `0x4B` (`'K'`). Configurable in firmware with `KEEBDISPLAY_VIA_CHANNEL`; the host can be told a different value.                                                           |
-| 2     | `cmd`     | KeebDisplay command (below).                                                                                                                                                                            |
+| 1     | `channel` | KeebScreen channel, default `0x4B` (`'K'`). Configurable in firmware with `KEEBSCREEN_VIA_CHANNEL`; the host can be told a different value.                                                             |
+| 2     | `cmd`     | KeebScreen command (below).                                                                                                                                                                             |
 | 3     | `status`  | Host sends `0xFF` (*pending*). Firmware **always** overwrites it with a [status code](#status-codes). A response that still says `0xFF` was never processed.                                            |
 | 4     | `seq`     | Sequence number chosen by the host, echoed back unchanged.                                                                                                                                              |
 | 5..31 | payload   | 27 bytes, command-specific. Unused bytes are zero.                                                                                                                                                      |
@@ -133,7 +133,7 @@ A slot holds one or more frames back to back. Each frame is
 `width × ceil(height / 8)` bytes in **SSD1306 page format**: one byte per
 8-pixel vertical column slice, LSB at the top, columns left to right, then the
 next page (the layout of QMK's `oled_write_raw()`). See
-`keebdisplay_core::ssd1306`.
+`keebscreen_core::ssd1306`.
 
 `width`/`height` describe that buffer as the module writes it. If the panel is
 mounted rotated, `rotation` tells the host to rotate the image before encoding
@@ -182,7 +182,7 @@ they leave our packets alone. To use the module on vial-qmk:
 
 - define `VIA_CUSTOM_LIGHTING_ENABLE`;
 - the module implements `raw_hid_receive_kb()`, or, if the keymap already has
-  one, the keymap calls `keebdisplay_raw_hid_receive(data, length)` from it
+  one, the keymap calls `keebscreen_raw_hid_receive(data, length)` from it
   (returns `true` if it handled the packet).
 
 If the module isn't there, the firmware answers `id_unhandled` (`0xFF` in byte
@@ -197,9 +197,9 @@ Further rules:
   non-Vial command and echoes the buffer unchanged. That's why the host sends
   `status = 0xFF`: an unchanged echo is recognisable as "not processed", and
   the host retries later.
-- **Vial lock.** KeebDisplay commands only touch the display, so they don't
+- **Vial lock.** KeebScreen commands only touch the display, so they don't
   need the keyboard to be unlocked. A firmware option
-  `KEEBDISPLAY_REQUIRE_UNLOCK` may add the check later.
+  `KEEBSCREEN_REQUIRE_UNLOCK` may add the check later.
 - The module never calls `raw_hid_send()` itself; VIA sends the response once
   the handler returns.
 

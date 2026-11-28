@@ -3,8 +3,8 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, Subcommand};
-use keebdisplay_core::Rotation;
-use keebdisplay_core::dump::{RenderOptions, region_frame, render_dump, slice_region};
+use keebscreen_core::Rotation;
+use keebscreen_core::dump::{RenderOptions, region_frame, render_dump, slice_region};
 
 use crate::{parse_offset, parse_rotation};
 

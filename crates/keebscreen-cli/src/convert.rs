@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use clap::{Args, ValueEnum};
-use keebdisplay_core::{
+use keebscreen_core::{
     ConvertOptions, Dither, Resize, Rotation, convert_image, encode_ssd1306_pages,
 };
 

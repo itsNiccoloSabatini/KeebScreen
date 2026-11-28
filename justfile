@@ -1,4 +1,4 @@
-# KeebDisplay task runner — `just --list` for an overview.
+# KeebScreen task runner — `just --list` for an overview.
 
 # Board profile under boards/ to build/link/flash.
 board := "khor_mtt"
@@ -8,7 +8,7 @@ board := "khor_mtt"
 keymap := "vial"
 
 qmk_dir := justfile_directory() / "firmware/vial-qmk"
-cli := "cargo run --quiet --release -p keebdisplay-cli --"
+cli := "cargo run --quiet --release -p keebscreen-cli --"
 
 default: check
 
@@ -72,7 +72,7 @@ backup:
 info:
     picotool info -a
 
-# (`len` limits the bytes rendered, "" = whole file; extra options go to `keebdisplay dump render`.)
+# (`len` limits the bytes rendered, "" = whole file; extra options go to `keebscreen dump render`.)
 # Render a dump as SSD1306 pages, e.g. `just render backups/x.bin 128 0x40000 --scale 2`.
 render file width len="" *opts:
     {{cli}} dump render "{{file}}" --width {{width}} {{ if len == "" { "" } else { "--len " + len } }} {{opts}}
