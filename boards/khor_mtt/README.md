@@ -171,16 +171,17 @@ with QMK's font. The header is git-ignored: the stock logo is a trademark.
 | Item                | Stock                            | Parity firmware                                                                                     |
 | ------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------- |
 | Reset button        | plain reset                      | **double tap → BOOTSEL** (`RP2040_BOOTLOADER_DOUBLE_TAP_RESET`, 500 ms); adds ~500 ms to every boot |
-| USB strings         | "Khor" / "MoreThanChristmas"     | "KHOR" / "MTT Macropad"                                                                             |
 | `VIAL_KEYBOARD_UID` | `97 F3 EF 50 43 F2 BC FE`        | new, generated: `A8 17 64 EC 40 E2 CB 70`                                                           |
 | Vial JSON VID/PID   | `0x6F6A` / `0x5344` (mismatched) | `0xFEED` / `0x0001`, same as the USB descriptor                                                     |
 | Vial features       | TODO: not analysed               | vial-qmk defaults (QMK settings, tap dance, combos, key overrides…)                                 |
 | Logo                | built in                         | only if `logo_private.h` exists, otherwise placeholder                                              |
 
-Same as stock: USB `feed:0001` (existing udev rules keep working), Vial
-serial `vial:f64c2b3c`, Vial protocol 6, `VIAL_INSECURE`, matrix and
-diode direction, layer 0 keymap, 4 dynamic layers, OLED on I2C1 GP2/GP3 at
-`0x3C`, rotation 180°, 8 KiB wear-leveling EEPROM at `0x101FE000`.
+Same as stock: USB `feed:0001` (existing udev rules keep working), USB
+strings "Khor" / "MoreThanChristmas" (the Vial definition keeps the name
+"MTT Macropad"), Vial serial `vial:f64c2b3c`, Vial protocol 6,
+`VIAL_INSECURE`, matrix and diode direction, layer 0 keymap, 4 dynamic
+layers, OLED on I2C1 GP2/GP3 at `0x3C`, rotation 180°, 8 KiB wear-leveling
+EEPROM at `0x101FE000`.
 
 Flashing **erases the keymap saved with Vial**: VIA's EEPROM magic is
 derived from the build date, so a new build resets the EEPROM to the
