@@ -65,8 +65,8 @@ Recover the image shown by your keyboard's stock firmware:
 
 ```sh
 just backup             # board in BOOTSEL mode -> backups/<timestamp>.bin
-just render 128         # PNGs of the dump interpreted as 128-px-wide SSD1306 pages
-just extract 0x1a2b0 512 128   # save the region you found into assets/private/
+just render backups/<file>.bin 128   # PNGs of the dump as 128-px-wide SSD1306 pages
+just extract backups/<file>.bin 0x1a2b0 512 128   # save a region into assets/private/
 ```
 
 Convert an image for a 128×32 display:

@@ -62,31 +62,25 @@ flash file=(qmk_dir / (board + "_" + keymap + ".uf2")):
     @echo "Flashing {{file}} — the board must be in BOOTSEL mode."
     picotool load -x "{{file}}"
 
-# (`picotool save -a` would dump the whole flash instead of the program region.)
-# Back up the program flash of a board in BOOTSEL mode to backups/<timestamp>.bin.
+# (QMK images carry no binary info, so `save -p` finds nothing: dump the whole flash.)
+# Back up the entire flash of a board in BOOTSEL mode to backups/<timestamp>.bin.
 backup:
     mkdir -p backups
-    picotool save -p "backups/$(date +%Y%m%d-%H%M%S).bin"
+    picotool save -a "backups/$(date +%Y%m%d-%H%M%S).bin"
 
 # Show everything picotool knows about the connected board (BOOTSEL mode).
 info:
     picotool info -a
 
-# Render a firmware dump as SSD1306 page-format PNGs (default: latest backup).
-render width file="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    f="{{file}}"
-    if [ -z "$f" ]; then f="$(ls -1t backups/*.bin | head -n1)"; fi
-    {{cli}} dump render "$f" --width {{width}}
+# (`len` limits the bytes rendered, "" = whole file; extra options go to `keebdisplay dump render`.)
+# Render a dump as SSD1306 pages, e.g. `just render backups/x.bin 128 0x40000 --scale 2`.
+render file width len="" *opts:
+    {{cli}} dump render "{{file}}" --width {{width}} {{ if len == "" { "" } else { "--len " + len } }} {{opts}}
 
 # Extract a region of a dump to assets/private/ (.bin + preview PNG). Offsets accept 0x-hex.
-extract offset len width file="":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    f="{{file}}"
-    if [ -z "$f" ]; then f="$(ls -1t backups/*.bin | head -n1)"; fi
-    {{cli}} dump extract "$f" --offset {{offset}} --len {{len}} --width {{width}}
+extract file offset len width *opts:
+    mkdir -p assets/private
+    {{cli}} dump extract "{{file}}" --offset {{offset}} --len {{len}} --width {{width}} {{opts}}
 
 # Run the Rust test suite.
 test:

@@ -32,6 +32,8 @@
     git
     just
     onefetch
+    python3
+    tinyxxd
     # Rust
     bacon
     cargo-audit
