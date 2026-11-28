@@ -37,7 +37,7 @@ KeebDisplay has two halves:
 Everything tied to a specific device lives in `boards/<name>/`; the core, the
 protocol and the firmware module stay generic.
 
-```
+```text
 crates/            Rust host tool (core + CLI)
 firmware/module/   generic QMK module (GPL)
 firmware/vial-qmk/ upstream vial-qmk, git submodule (untouched)
@@ -83,7 +83,7 @@ firmware are usually trademarks and must not be committed or redistributed.
 To access the keyboard without root, add a rule for its USB IDs to your system
 configuration (NixOS: `services.udev.extraRules`), e.g.
 
-```
+```text
 KERNEL=="hidraw*", ATTRS{idVendor}=="XXXX", ATTRS{idProduct}=="YYYY", MODE="0660", TAG+="uaccess"
 ```
 

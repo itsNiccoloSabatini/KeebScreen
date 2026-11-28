@@ -10,8 +10,38 @@ keymap := "vial"
 qmk_dir := justfile_directory() / "firmware/vial-qmk"
 cli := "cargo run --quiet --release -p keebdisplay-cli --"
 
-default:
-    @just --list
+default: check
+
+# Run linters and tests. Better to be done before commit
+check: spell lint test
+    @ echo -n "Ready to commit! "
+    @ echo -n "🎆🎇🎉🎊🚀🎯🏅🥂🍾🍻" | grep -o . | shuf -n1
+
+# Find common misspellings
+spell:
+    codespell
+
+# Fix common misspellings
+spell-fix:
+    @ echo "In case of false positives: add exceptions to `.codespellrc`"
+    codespell -wi3
+
+# Run all git hooks on all files, then clippy
+lint:
+    prek run --all-files
+    just clippy
+
+# Format Rust code
+fmt:
+    cargo fmt --all
+
+# Check Rust formatting
+fmt-check:
+    cargo fmt --all --check
+
+# Lint Rust code, warnings are errors
+clippy:
+    cargo clippy --workspace --all-targets -- -D warnings
 
 # Init the vial-qmk submodule and its own nested submodules (slow: ChibiOS, pico-sdk, ...).
 submodules:
@@ -61,3 +91,20 @@ extract offset len width file="":
 # Run the Rust test suite.
 test:
     cargo test --workspace
+
+# Remove unused devenv files
+clean:
+    devenv gc
+
+# Update development environment and commit changes to devenv.lock
+update-devenv:
+    devenv update
+    -prek run -qq --no-progress --files devenv.lock
+    git add devenv.lock
+    git status --short
+    @echo 'Now commit with: git commit -m "chore(devenv): update"'
+
+# Print help about 'just'
+help:
+    @ just --list
+    @ echo "More help: https://just.systems/man/en"

@@ -42,6 +42,7 @@ pub struct ConvertOptions {
 }
 
 impl ConvertOptions {
+    #[must_use]
     pub fn new(width: u32, height: u32) -> Self {
         Self {
             width,
@@ -69,7 +70,9 @@ pub fn convert_image(image: &DynamicImage, opts: &ConvertOptions) -> Result<Fram
     let resized = resize(image, opts);
     let mut lum = luminance(&resized);
     if opts.invert {
-        lum.iter_mut().for_each(|v| *v = 255.0 - *v);
+        for v in &mut lum {
+            *v = 255.0 - *v;
+        }
     }
     let pixels = match opts.dither {
         Dither::Threshold => {
@@ -114,7 +117,7 @@ fn luminance(image: &RgbaImage) -> Vec<f32> {
 }
 
 /// Error-diffusion kernel: `(dx, dy, weight)` relative to the current pixel.
-type Kernel = &'static [(i32, i32, f32)];
+type Kernel = &'static [(isize, usize, f32)];
 
 const FLOYD_STEINBERG: Kernel = &[
     (1, 0, 7.0 / 16.0),
@@ -133,19 +136,22 @@ const ATKINSON: Kernel = &[
 ];
 
 fn diffuse(lum: &mut [f32], opts: &ConvertOptions, kernel: Kernel) -> Vec<bool> {
-    let (w, h) = (opts.width as i32, opts.height as i32);
+    let (w, h) = (opts.width as usize, opts.height as usize);
     let t = f32::from(opts.threshold);
     let mut out = Vec::with_capacity(lum.len());
     for y in 0..h {
         for x in 0..w {
-            let old = lum[(y * w + x) as usize];
+            let old = lum[y * w + x];
             let on = old >= t;
             out.push(on);
             let err = old - if on { 255.0 } else { 0.0 };
             for &(dx, dy, weight) in kernel {
-                let (nx, ny) = (x + dx, y + dy);
-                if (0..w).contains(&nx) && ny < h {
-                    lum[(ny * w + nx) as usize] += err * weight;
+                let ny = y + dy;
+                if let Some(nx) = x.checked_add_signed(dx)
+                    && nx < w
+                    && ny < h
+                {
+                    lum[ny * w + nx] += err * weight;
                 }
             }
         }
@@ -172,6 +178,7 @@ mod tests {
         }
     }
 
+    #[allow(clippy::cast_precision_loss)]
     fn lit_ratio(f: &Frame) -> f32 {
         f.lit_count() as f32 / f.pixels().len() as f32
     }
@@ -188,7 +195,9 @@ mod tests {
 
     #[test]
     fn threshold_splits_gradient() {
-        let img = DynamicImage::ImageLuma8(GrayImage::from_fn(256, 1, |x, _| Luma([x as u8])));
+        let img = DynamicImage::ImageLuma8(GrayImage::from_fn(256, 1, |x, _| {
+            Luma([u8::try_from(x).unwrap()])
+        }));
         let mut o = opts(256, 1, Dither::Threshold);
         o.threshold = 100;
         let f = convert_image(&img, &o).unwrap();

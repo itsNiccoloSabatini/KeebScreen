@@ -25,6 +25,7 @@ impl Rotation {
         }
     }
 
+    #[must_use]
     pub fn degrees(self) -> u32 {
         match self {
             Self::R0 => 0,
@@ -35,11 +36,13 @@ impl Rotation {
     }
 
     /// Whether rotating swaps width and height.
+    #[must_use]
     pub fn is_transposed(self) -> bool {
         matches!(self, Self::R90 | Self::R270)
     }
 
     /// Dimensions of a `width`x`height` area after rotation.
+    #[must_use]
     pub fn rotated_dims(self, width: u32, height: u32) -> (u32, u32) {
         if self.is_transposed() {
             (height, width)
@@ -50,6 +53,7 @@ impl Rotation {
 
     /// Maps a coordinate in the rotated output back to the source area of
     /// size `width`x`height` (the dimensions *before* rotation).
+    #[must_use]
     pub fn source_coords(self, x: u32, y: u32, width: u32, height: u32) -> (u32, u32) {
         match self {
             Self::R0 => (x, y),
@@ -111,14 +115,17 @@ impl Frame {
         Ok(())
     }
 
+    #[must_use]
     pub fn width(&self) -> u32 {
         self.width
     }
 
+    #[must_use]
     pub fn height(&self) -> u32 {
         self.height
     }
 
+    #[must_use]
     pub fn pixels(&self) -> &[bool] {
         &self.pixels
     }
@@ -134,6 +141,7 @@ impl Frame {
     }
 
     /// Panics if `(x, y)` is outside the frame.
+    #[must_use]
     pub fn get(&self, x: u32, y: u32) -> bool {
         self.pixels[self.index(x, y)]
     }
@@ -145,10 +153,12 @@ impl Frame {
     }
 
     /// Number of lit pixels.
+    #[must_use]
     pub fn lit_count(&self) -> usize {
         self.pixels.iter().filter(|&&p| p).count()
     }
 
+    #[must_use]
     pub fn inverted(&self) -> Self {
         Self {
             pixels: self.pixels.iter().map(|p| !p).collect(),
@@ -156,6 +166,7 @@ impl Frame {
         }
     }
 
+    #[must_use]
     pub fn rotated(&self, rotation: Rotation) -> Self {
         let (w, h) = rotation.rotated_dims(self.width, self.height);
         let mut pixels = Vec::with_capacity(self.pixels.len());
@@ -174,6 +185,7 @@ impl Frame {
 
     /// Renders the frame as a grayscale image (lit = white), each pixel
     /// enlarged to a `scale`x`scale` block.
+    #[must_use]
     pub fn to_luma_image(&self, scale: u32) -> GrayImage {
         let scale = scale.max(1);
         GrayImage::from_fn(self.width * scale, self.height * scale, |x, y| {

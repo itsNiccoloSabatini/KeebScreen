@@ -83,8 +83,7 @@ fn read(path: &Path) -> Result<Vec<u8>> {
 
 fn stem(path: &Path) -> String {
     path.file_stem()
-        .map(|s| s.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "dump".into())
+        .map_or_else(|| "dump".into(), |s| s.to_string_lossy().into_owned())
 }
 
 fn render(args: RenderArgs) -> Result<()> {

@@ -16,17 +16,20 @@
 use crate::{Error, Frame, Result};
 
 /// Number of 8-pixel pages needed for `height` rows.
+#[must_use]
 pub fn page_count(height: u32) -> u32 {
     height.div_ceil(8)
 }
 
 /// Size in bytes of a `width`x`height` frame in page format.
+#[must_use]
 pub fn encoded_len(width: u32, height: u32) -> usize {
     width as usize * page_count(height) as usize
 }
 
 /// Encodes a frame into page format. If the height is not a multiple of 8,
 /// the unused bits of the last page are zero.
+#[must_use]
 pub fn encode_ssd1306_pages(frame: &Frame) -> Vec<u8> {
     let width = frame.width() as usize;
     let mut out = vec![0u8; encoded_len(frame.width(), frame.height())];
@@ -54,13 +57,13 @@ pub fn decode_ssd1306_pages(bytes: &[u8], width: u32, height: u32) -> Result<Fra
             actual: bytes.len(),
         });
     }
-    for (i, &byte) in bytes.iter().enumerate() {
-        let x = (i % width as usize) as u32;
-        let page = (i / width as usize) as u32;
-        for bit in 0..8 {
-            let y = page * 8 + bit;
-            if y < height && byte & (1 << bit) != 0 {
-                frame.set(x, y, true);
+    for (page, row) in (0u32..).zip(bytes.chunks(width as usize)) {
+        for (x, &byte) in (0u32..).zip(row) {
+            for bit in 0..8 {
+                let y = page * 8 + bit;
+                if y < height && byte & (1 << bit) != 0 {
+                    frame.set(x, y, true);
+                }
             }
         }
     }
@@ -131,7 +134,7 @@ mod tests {
                 seed ^= seed << 13;
                 seed ^= seed >> 17;
                 seed ^= seed << 5;
-                seed as u8
+                seed.to_le_bytes()[0]
             })
             .collect()
     }

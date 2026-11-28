@@ -9,17 +9,17 @@ Board profile for the first KeebDisplay reference device. It is linked into
 
 ## What we know
 
-| Item       | Value                                                    | Status                 |
-|------------|----------------------------------------------------------|------------------------|
-| Keys       | 12 × MX, hotswap                                         | known                  |
-| Firmware   | Vial (QMK)                                               | known                  |
-| Controller | "ARM-based", Pro Micro form factor, USB-C                | known                  |
-| MCU        | probably RP2040 (Pro Micro RP2040 clone)                 | **TODO: verify** (`just info` in BOOTSEL) |
-| Display    | small OLED, probably SSD1306 over I2C                    | **TODO: verify** (photo of the module / PCB) |
-| Resolution | unknown — 128×32? 64×32? 72×40?                          | **TODO: verify**       |
-| USB VID/PID| unknown                                                  | **TODO** (`lsusb`)     |
-| Matrix / pinout | unknown                                             | **TODO** (PCB photos, continuity) |
-| I2C pins / address | unknown (SSD1306 is usually 0x3C)                | **TODO**               |
+| Item               | Value                                     | Status                                       |
+| ------------------ | ----------------------------------------- | -------------------------------------------- |
+| Keys               | 12 × MX, hotswap                          | known                                        |
+| Firmware           | Vial (QMK)                                | known                                        |
+| Controller         | "ARM-based", Pro Micro form factor, USB-C | known                                        |
+| MCU                | probably RP2040 (Pro Micro RP2040 clone)  | **TODO: verify** (`just info` in BOOTSEL)    |
+| Display            | small OLED, probably SSD1306 over I2C     | **TODO: verify** (photo of the module / PCB) |
+| Resolution         | unknown — 128×32? 64×32? 72×40?           | **TODO: verify**                             |
+| USB VID/PID        | unknown                                   | **TODO** (`lsusb`)                           |
+| Matrix / pinout    | unknown                                   | **TODO** (PCB photos, continuity)            |
+| I2C pins / address | unknown (SSD1306 is usually 0x3C)         | **TODO**                                     |
 
 ## Plan
 
@@ -34,7 +34,7 @@ Board profile for the first KeebDisplay reference device. It is linked into
 
 Nothing but this README yet. Expected later:
 
-```
+```text
 khor_mtt/
 ├─ keyboard.json      # TODO: MCU, matrix pins, USB IDs, layout
 ├─ config.h           # TODO: OLED/I2C settings

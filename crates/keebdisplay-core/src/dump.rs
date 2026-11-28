@@ -37,6 +37,7 @@ pub struct RenderOptions {
 }
 
 impl RenderOptions {
+    #[must_use]
     pub fn new(width: u32) -> Self {
         Self {
             width,
@@ -96,13 +97,14 @@ pub fn render_dump(bytes: &[u8], opts: &RenderOptions) -> Result<Vec<RenderedPar
     opts.validate()?;
     let width = opts.width as usize;
     let total_pages = bytes.len().div_ceil(width);
-    let pages_per_part = opts.pages_per_part() as usize;
+    let pages_per_part = opts.pages_per_part();
     let digits = label_digits(opts.base_offset + bytes.len());
 
     let parts = (0..total_pages)
-        .step_by(pages_per_part)
+        .step_by(pages_per_part as usize)
         .map(|first| {
-            let n = pages_per_part.min(total_pages - first);
+            let n = u32::try_from(total_pages - first)
+                .map_or(pages_per_part, |rest| rest.min(pages_per_part));
             render_part(bytes, opts, first, n, digits)
         })
         .collect();
@@ -111,7 +113,7 @@ pub fn render_dump(bytes: &[u8], opts: &RenderOptions) -> Result<Vec<RenderedPar
 
 /// Hex digits needed to print every offset up to `max` (at least 6).
 fn label_digits(max: usize) -> usize {
-    let bits = usize::BITS - max.leading_zeros();
+    let bits = max.bit_width();
     (bits.div_ceil(4) as usize).max(6)
 }
 
@@ -119,7 +121,7 @@ fn render_part(
     bytes: &[u8],
     opts: &RenderOptions,
     first_page: usize,
-    n_pages: usize,
+    n_pages: u32,
     digits: usize,
 ) -> RenderedPart {
     let width = opts.width as usize;
@@ -130,7 +132,7 @@ fn render_part(
     let reversed = matches!(rot, Rotation::R90 | Rotation::R180);
 
     let src_w = opts.width;
-    let src_h = n_pages as u32 * 8;
+    let src_h = n_pages * 8;
     let (cw, ch) = rot.rotated_dims(src_w, src_h);
 
     let label_w = font::text_width(&format!("0x{:0digits$X}", 0));
@@ -168,7 +170,7 @@ fn render_part(
 
     // Ruler: a minor tick per page, a major tick + label every `label_every` pages.
     let mut next_free = 0u32;
-    for p in 0..n_pages as u32 {
+    for p in 0..n_pages {
         let pos = if reversed { src_h - 8 * (p + 1) } else { 8 * p } * scale;
         let abs_page = first_page + p as usize;
         let major = abs_page.is_multiple_of(opts.label_every as usize);
@@ -200,7 +202,7 @@ fn render_part(
     }
 
     let start = opts.base_offset + base;
-    let end = opts.base_offset + bytes.len().min(base + n_pages * width);
+    let end = opts.base_offset + bytes.len().min(base + n_pages as usize * width);
     RenderedPart {
         image: img,
         start,
@@ -229,7 +231,8 @@ pub fn region_frame(region: &[u8], width: u32) -> Result<Frame> {
     if region.is_empty() {
         return Err(Error::InvalidOption("region is empty"));
     }
-    let pages = region.len().div_ceil(width as usize) as u32;
+    let pages = u32::try_from(region.len().div_ceil(width as usize))
+        .map_err(|_| Error::InvalidOption("region is too large"))?;
     let height = pages * 8;
     let mut padded = region.to_vec();
     padded.resize(ssd1306::encoded_len(width, height), 0);

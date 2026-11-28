@@ -84,7 +84,7 @@ pub struct ConvertArgs {
     bin: Option<PathBuf>,
 }
 
-pub fn run(args: ConvertArgs) -> Result<()> {
+pub fn run(args: &ConvertArgs) -> Result<()> {
     if args.preview.is_none() && args.bin.is_none() {
         bail!("nothing to do: pass --preview <png> and/or --bin <file>");
     }

@@ -31,19 +31,21 @@ fn glyph(c: char) -> Option<[u8; 7]> {
 
 /// Width in pixels of `text` when drawn with [`draw_text`].
 pub fn text_width(text: &str) -> u32 {
-    (text.chars().count() as u32 * ADVANCE).saturating_sub(1)
+    text.chars()
+        .fold(0u32, |w, _| w + ADVANCE)
+        .saturating_sub(1)
 }
 
 /// Calls `put(x, y)` for every set pixel of `text` drawn at `(x0, y0)`.
 /// Unsupported characters are rendered as blanks.
 pub fn draw_text(text: &str, x0: u32, y0: u32, mut put: impl FnMut(u32, u32)) {
-    for (i, c) in text.chars().enumerate() {
+    for (i, c) in (0u32..).zip(text.chars()) {
         let Some(rows) = glyph(c) else { continue };
-        let cx = x0 + i as u32 * ADVANCE;
-        for (dy, row) in rows.iter().enumerate() {
+        let cx = x0 + i * ADVANCE;
+        for (dy, row) in (0u32..).zip(rows) {
             for dx in 0..GLYPH_WIDTH {
                 if row & (0x10 >> dx) != 0 {
-                    put(cx + dx, y0 + dy as u32);
+                    put(cx + dx, y0 + dy);
                 }
             }
         }

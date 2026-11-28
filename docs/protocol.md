@@ -10,13 +10,13 @@ so they pass through the VIA/Vial dispatcher without disturbing it.
 
 ## Transport
 
-| Item          | Value                                                         |
-|---------------|---------------------------------------------------------------|
-| Interface     | QMK raw HID: usage page `0xFF60`, usage `0x61`                |
-| Report size   | 32 bytes in each direction (`RAW_EPSIZE`), no report ID       |
-| Host → device | hidapi: write 33 bytes, the first being report ID `0x00`. WebHID: `sendReport(0, data32)` |
+| Item          | Value                                                                                                                 |
+| ------------- | --------------------------------------------------------------------------------------------------------------------- |
+| Interface     | QMK raw HID: usage page `0xFF60`, usage `0x61`                                                                        |
+| Report size   | 32 bytes in each direction (`RAW_EPSIZE`), no report ID                                                               |
+| Host → device | hidapi: write 33 bytes, the first being report ID `0x00`. WebHID: `sendReport(0, data32)`                             |
 | Model         | strict request/response: firmware answers each report by echoing the same 32-byte buffer with result fields filled in |
-| Byte order    | multi-byte fields are **little-endian** (unlike VIA's own big-endian fields) |
+| Byte order    | multi-byte fields are **little-endian** (unlike VIA's own big-endian fields)                                          |
 
 Other programs (Vial GUI, VIA) may have the same device open and also receive
 our responses. A host must match responses by command, channel and sequence
@@ -26,14 +26,14 @@ number, and ignore anything else.
 
 Offsets as seen by the firmware in `raw_hid_receive(data, 32)`.
 
-| Byte  | Field     | Description |
-|-------|-----------|-------------|
+| Byte  | Field     | Description                                                                                                                                                                                             |
+| ----- | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 0     | `via_cmd` | `0x08` (`id_custom_get_value`) for queries, `0x07` (`id_custom_set_value`) for anything that changes state. If the response has `0xFF` (`id_unhandled`) here, nothing on the device handled the packet. |
-| 1     | `channel` | KeebDisplay channel, default `0x4B` (`'K'`). Configurable in firmware with `KEEBDISPLAY_VIA_CHANNEL`; the host can be told a different value. |
-| 2     | `cmd`     | KeebDisplay command (below). |
-| 3     | `status`  | Host sends `0xFF` (*pending*). Firmware **always** overwrites it with a [status code](#status-codes). A response that still says `0xFF` was never processed. |
-| 4     | `seq`     | Sequence number chosen by the host, echoed back unchanged. |
-| 5..31 | payload   | 27 bytes, command-specific. Unused bytes are zero. |
+| 1     | `channel` | KeebDisplay channel, default `0x4B` (`'K'`). Configurable in firmware with `KEEBDISPLAY_VIA_CHANNEL`; the host can be told a different value.                                                           |
+| 2     | `cmd`     | KeebDisplay command (below).                                                                                                                                                                            |
+| 3     | `status`  | Host sends `0xFF` (*pending*). Firmware **always** overwrites it with a [status code](#status-codes). A response that still says `0xFF` was never processed.                                            |
+| 4     | `seq`     | Sequence number chosen by the host, echoed back unchanged.                                                                                                                                              |
+| 5..31 | payload   | 27 bytes, command-specific. Unused bytes are zero.                                                                                                                                                      |
 
 ## Commands
 
@@ -43,21 +43,21 @@ Request payload: none.
 
 Response payload:
 
-| Byte   | Field             | Notes |
-|--------|-------------------|-------|
-| 5      | `proto_major`     | |
-| 6      | `proto_minor`     | |
-| 7..8   | `width` (u16)     | pixels, in the buffer layout the module stores (see [Frame data](#frame-data)) |
-| 9..10  | `height` (u16)    | pixels |
-| 11     | `rotation`        | how the panel is mounted relative to that layout: 0 = 0°, 1 = 90°, 2 = 180°, 3 = 270° clockwise |
-| 12     | `pixel_format`    | `0x01` = 1-bit SSD1306 pages. Others reserved. |
-| 13     | `slot_count`      | number of image/animation slots |
-| 14..17 | `slot_size` (u32) | bytes per slot |
-| 18     | `max_chunk`       | max data bytes per WRITE_CHUNK (20 for 32-byte reports) |
-| 19..20 | `capabilities` (u16) | bit 0: persistent storage available; bit 1: animations; others reserved, 0 |
-| 21..23 | `module_version`  | firmware module major, minor, patch |
-| 24     | `mode`            | current mode (see SET_MODE) |
-| 25     | `active_slot`     | slot shown in `SLOT` mode |
+| Byte   | Field                | Notes                                                                                           |
+| ------ | -------------------- | ----------------------------------------------------------------------------------------------- |
+| 5      | `proto_major`        |                                                                                                 |
+| 6      | `proto_minor`        |                                                                                                 |
+| 7..8   | `width` (u16)        | pixels, in the buffer layout the module stores (see [Frame data](#frame-data))                  |
+| 9..10  | `height` (u16)       | pixels                                                                                          |
+| 11     | `rotation`           | how the panel is mounted relative to that layout: 0 = 0°, 1 = 90°, 2 = 180°, 3 = 270° clockwise |
+| 12     | `pixel_format`       | `0x01` = 1-bit SSD1306 pages. Others reserved.                                                  |
+| 13     | `slot_count`         | number of image/animation slots                                                                 |
+| 14..17 | `slot_size` (u32)    | bytes per slot                                                                                  |
+| 18     | `max_chunk`          | max data bytes per WRITE_CHUNK (20 for 32-byte reports)                                         |
+| 19..20 | `capabilities` (u16) | bit 0: persistent storage available; bit 1: animations; others reserved, 0                      |
+| 21..23 | `module_version`     | firmware module major, minor, patch                                                             |
+| 24     | `mode`               | current mode (see SET_MODE)                                                                     |
+| 25     | `active_slot`        | slot shown in `SLOT` mode                                                                       |
 
 Bytes 5–6 keep their meaning in every protocol version, so a host can always
 read the version before interpreting anything else.
@@ -67,13 +67,13 @@ read the version before interpreting anything else.
 Writes data into the **staging buffer** of a slot. The visible slot does not
 change until COMMIT.
 
-| Byte   | Field          | Notes |
-|--------|----------------|-------|
-| 5      | `slot`         | |
-| 6..8   | `offset` (u24) | byte offset inside the slot |
-| 9      | `len`          | 1..=`max_chunk` |
+| Byte   | Field          | Notes                                      |
+| ------ | -------------- | ------------------------------------------ |
+| 5      | `slot`         |                                            |
+| 6..8   | `offset` (u24) | byte offset inside the slot                |
+| 9      | `len`          | 1..=`max_chunk`                            |
 | 10..11 | `crc16` (u16)  | CRC-16/CCITT-FALSE of the `len` data bytes |
-| 12..31 | `data`         | up to 20 bytes |
+| 12..31 | `data`         | up to 20 bytes                             |
 
 Errors: `BAD_SLOT`, `BAD_LENGTH`, `OUT_OF_RANGE` (`offset + len > slot_size`),
 `CRC_MISMATCH`, `BUSY`.
@@ -85,12 +85,12 @@ rewriting a chunk is idempotent.
 
 Validates the staging buffer and makes it the slot's content.
 
-| Byte   | Field         | Notes |
-|--------|---------------|-------|
-| 5      | `slot`        | |
-| 6..8   | `length` (u24)| total bytes written; must be a non-zero multiple of the frame size |
-| 9..12  | `crc32` (u32) | CRC-32/ISO-HDLC (zlib's `crc32`) of bytes `0..length` |
-| 13     | `flags`       | bit 0: persist to non-volatile storage; bit 1: show this slot now (as `SET_MODE SLOT`) |
+| Byte  | Field          | Notes                                                                                  |
+| ----- | -------------- | -------------------------------------------------------------------------------------- |
+| 5     | `slot`         |                                                                                        |
+| 6..8  | `length` (u24) | total bytes written; must be a non-zero multiple of the frame size                     |
+| 9..12 | `crc32` (u32)  | CRC-32/ISO-HDLC (zlib's `crc32`) of bytes `0..length`                                  |
+| 13    | `flags`        | bit 0: persist to non-volatile storage; bit 1: show this slot now (as `SET_MODE SLOT`) |
 
 Errors: `BAD_SLOT`, `BAD_LENGTH`, `CRC_MISMATCH` (whole-image check),
 `UNSUPPORTED` (persist requested but capability bit 0 is clear),
@@ -98,12 +98,12 @@ Errors: `BAD_SLOT`, `BAD_LENGTH`, `CRC_MISMATCH` (whole-image check),
 
 ### `0x04` SET_MODE (`via_cmd = 0x07`)
 
-| Byte  | Field              | Notes |
-|-------|--------------------|-------|
-| 5     | `mode`             | `0x00` FIRMWARE: hand the display back to the keymap's own `oled_task_user()`. `0x01` OFF: blank. `0x02` SLOT: show `slot`. `0x03`–`0xFF` reserved (e.g. text). |
-| 6     | `slot`             | used by `SLOT` |
-| 7..8  | `frame_ms` (u16)   | `SLOT` with several frames: delay between frames; 0 = show only the first |
-| 9     | `flags`            | bit 0: persist this mode across power cycles |
+| Byte | Field            | Notes                                                                                                                                                           |
+| ---- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 5    | `mode`           | `0x00` FIRMWARE: hand the display back to the keymap's own `oled_task_user()`. `0x01` OFF: blank. `0x02` SLOT: show `slot`. `0x03`–`0xFF` reserved (e.g. text). |
+| 6    | `slot`           | used by `SLOT`                                                                                                                                                  |
+| 7..8 | `frame_ms` (u16) | `SLOT` with several frames: delay between frames; 0 = show only the first                                                                                       |
+| 9    | `flags`          | bit 0: persist this mode across power cycles                                                                                                                    |
 
 Errors: `BAD_SLOT`, `UNSUPPORTED`, `STORAGE_ERROR`.
 
@@ -114,18 +114,18 @@ versions. `0x00` and `0x80`–`0xFF` are never assigned.
 
 ## Status codes
 
-| Code   | Name              | Meaning |
-|--------|-------------------|---------|
-| `0x00` | `OK`              | |
-| `0x01` | `UNKNOWN_COMMAND` | `cmd` not implemented by this firmware |
+| Code   | Name              | Meaning                                                            |
+| ------ | ----------------- | ------------------------------------------------------------------ |
+| `0x00` | `OK`              |                                                                    |
+| `0x01` | `UNKNOWN_COMMAND` | `cmd` not implemented by this firmware                             |
 | `0x02` | `BAD_LENGTH`      | a length field is zero, too large, or not a whole number of frames |
-| `0x03` | `BAD_SLOT`        | `slot >= slot_count` |
-| `0x04` | `OUT_OF_RANGE`    | offset/length outside the slot |
-| `0x05` | `CRC_MISMATCH`    | chunk or image checksum wrong |
-| `0x06` | `BUSY`            | storage write in progress, retry later |
-| `0x07` | `UNSUPPORTED`     | valid request the firmware can't do (mode, flag, format) |
-| `0x08` | `STORAGE_ERROR`   | non-volatile write failed |
-| `0xFF` | *pending*         | sent by the host; never returned by working firmware |
+| `0x03` | `BAD_SLOT`        | `slot >= slot_count`                                               |
+| `0x04` | `OUT_OF_RANGE`    | offset/length outside the slot                                     |
+| `0x05` | `CRC_MISMATCH`    | chunk or image checksum wrong                                      |
+| `0x06` | `BUSY`            | storage write in progress, retry later                             |
+| `0x07` | `UNSUPPORTED`     | valid request the firmware can't do (mode, flag, format)           |
+| `0x08` | `STORAGE_ERROR`   | non-volatile write failed                                          |
+| `0xFF` | *pending*         | sent by the host; never returned by working firmware               |
 
 ## Frame data
 
@@ -207,19 +207,19 @@ Further rules:
 
 GET_INFO, `seq = 0x01`, on a hypothetical 128×32 panel with 4 slots of 2 KiB:
 
-```
+```text
 host → 08 4B 01 FF 01 00 00 … 00
 dev  → 08 4B 01 00 01 00 01 80 00 20 00 00 01 04 00 08 00 00 14 03 00 00 01 00 00 00 … 00
 ```
 
-| Bytes  | Value         | Meaning |
-|--------|---------------|---------|
-| 0–4    | `08 4B 01 00 01` | get_value, channel `K`, GET_INFO, status OK, seq 1 |
-| 5–6    | `00 01`       | protocol 0.1 |
-| 7–10   | `80 00 20 00` | 128 × 32 |
-| 11–12  | `00 01`       | rotation 0°, SSD1306 pages |
-| 13–17  | `04 00 08 00 00` | 4 slots of 2048 bytes |
-| 18     | `14`          | max chunk 20 |
-| 19–20  | `03 00`       | persistent storage + animations |
-| 21–23  | `00 01 00`    | module 0.1.0 |
-| 24–25  | `00 00`       | mode FIRMWARE, active slot 0 |
+| Bytes | Value            | Meaning                                            |
+| ----- | ---------------- | -------------------------------------------------- |
+| 0–4   | `08 4B 01 00 01` | get_value, channel `K`, GET_INFO, status OK, seq 1 |
+| 5–6   | `00 01`          | protocol 0.1                                       |
+| 7–10  | `80 00 20 00`    | 128 × 32                                           |
+| 11–12 | `00 01`          | rotation 0°, SSD1306 pages                         |
+| 13–17 | `04 00 08 00 00` | 4 slots of 2048 bytes                              |
+| 18    | `14`             | max chunk 20                                       |
+| 19–20 | `03 00`          | persistent storage + animations                    |
+| 21–23 | `00 01 00`       | module 0.1.0                                       |
+| 24–25 | `00 00`          | mode FIRMWARE, active slot 0                       |
