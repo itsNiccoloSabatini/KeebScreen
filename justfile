@@ -25,10 +25,11 @@ spell-fix:
     @ echo "In case of false positives: add exceptions to `.codespellrc`"
     codespell -wi3
 
-# Run all git hooks on all files, then clippy
+# Run all git hooks on all files, then clippy (native and wasm)
 lint:
     prek run --all-files
     just clippy
+    just clippy-web
 
 # Format Rust code
 fmt:
@@ -41,6 +42,10 @@ fmt-check:
 # Lint Rust code, warnings are errors
 clippy:
     cargo clippy --workspace --all-targets -- -D warnings
+
+# Lint the web build of the GUI (WebHID code only compiles for wasm)
+clippy-web:
+    cargo clippy -p keebscreen-gui --target wasm32-unknown-unknown -- -D warnings
 
 # Init the vial-qmk submodule and its own nested submodules (slow: ChibiOS, pico-sdk, ...).
 submodules:
@@ -94,6 +99,18 @@ render file width len="" *opts:
 extract file offset len width *opts:
     mkdir -p assets/private
     {{cli}} dump extract "{{file}}" --offset {{offset}} --len {{len}} --width {{width}} {{opts}}
+
+# Run the desktop GUI.
+gui:
+    cargo run --release -p keebscreen-gui
+
+# Serve the web GUI (wasm + WebHID, Chromium-based browsers) on http://127.0.0.1:8080.
+web:
+    cd crates/keebscreen-gui && trunk serve --address 127.0.0.1 --port 8080
+
+# Build the web GUI into crates/keebscreen-gui/dist/.
+web-build:
+    cd crates/keebscreen-gui && trunk build --release
 
 # Run the Rust test suite.
 test:

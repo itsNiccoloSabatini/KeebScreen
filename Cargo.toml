@@ -1,6 +1,10 @@
 [workspace]
 resolver = "3"
-members = ["crates/keebscreen-core", "crates/keebscreen-cli"]
+members = [
+  "crates/keebscreen-core",
+  "crates/keebscreen-cli",
+  "crates/keebscreen-gui",
+]
 
 [workspace.package]
 version = "0.1.0-alpha.1"
@@ -38,3 +42,10 @@ module_name_repetitions = "allow"
 codegen-units = 1
 lto = "thin"
 strip = true
+
+# Web GUI (trunk): keep the wasm `target_features` section that `strip`
+# would remove, so wasm-bindgen and wasm-opt know which features are used.
+[profile.web-release]
+inherits = "release"
+opt-level = "s"
+strip = false

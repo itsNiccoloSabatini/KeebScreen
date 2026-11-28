@@ -1,5 +1,23 @@
 # https://devenv.sh/getting-started
-{ pkgs, config, ... }:
+{
+  pkgs,
+  lib,
+  config,
+  ...
+}:
+let
+  # Loaded at runtime (dlopen) by the native GUI (winit + wgpu).
+  guiRuntimeLibs = with pkgs; [
+    libGL
+    libxkbcommon
+    vulkan-loader
+    wayland
+    libx11
+    libxcursor
+    libxi
+    libxrandr
+  ];
+in
 {
   # https://devenv.sh/languages/
   # Rust stable via rust-overlay (devenv.yaml), with the wasm target needed
@@ -24,6 +42,8 @@
     CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS = "-C link-arg=-fuse-ld=lld";
     # QMK CLI operates on the vial-qmk submodule
     QMK_HOME = "${config.devenv.root}/firmware/vial-qmk";
+    # Native GUI: windowing/graphics libs, plus the host GPU driver on NixOS.
+    LD_LIBRARY_PATH = "${lib.makeLibraryPath guiRuntimeLibs}:/run/opengl-driver/lib";
   };
 
   # https://devenv.sh/packages/

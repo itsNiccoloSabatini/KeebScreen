@@ -15,7 +15,7 @@ devenv.local.nix
 # Build outputs
 *.uf2
 *.hex
-/dist/
+dist/
 
 # Logos generated from private backups by `just logo`
 /boards/*/keymaps/*/logo_private.h
