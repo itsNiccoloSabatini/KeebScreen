@@ -1,0 +1,43 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [0.1.0-alpha.1] — Unreleased
+
+First development snapshot. Nothing talks to a keyboard yet.
+
+### Added
+
+- **CLI** (`keebscreen`):
+  - `dump render`: render a firmware dump as SSD1306 pages (PNG strips with
+    an offset ruler), to find bitmaps in your own backup;
+  - `dump extract`: save a region of a dump as `.bin` plus a PNG preview;
+  - `convert`: turn an image into a 1-bit frame (PNG preview and/or raw
+    SSD1306 `.bin`) with fit/fill/stretch resizing, Floyd–Steinberg,
+    Atkinson or threshold dithering, inversion and rotation.
+- **Core** (`keebscreen-core`): 1-bit frame model with rotation, SSD1306
+  page encoding/decoding, image conversion and dithering, dump rendering;
+  type skeletons for the raw HID transport, VIA/Vial and display protocols
+  and device capabilities.
+- **Reverse-engineering tools** (`tools/re/`): find `pin_t` arrays and
+  literal references, decompress the Vial definition and decode keymaps in
+  RP2040 firmware dumps.
+- **Board `khor_mtt`** (KHOR x MTT Macropad): pinout, display and Vial
+  configuration recovered by static analysis, and a parity firmware
+  equivalent to the stock one (`just fw`), with the stock logo kept out of
+  git (`just logo`) and double-tap reset to BOOTSEL.
+- **Protocol**: draft v0.1 of the KeebScreen raw HID display protocol
+  (`docs/protocol.md`) and the project [roadmap](docs/roadmap.md).
+- Dev environment: devenv, `just` recipes (`check`, `fw`, `backup`,
+  `restore`, …), git hooks and lints.
+
+### Changed
+
+- Project renamed from KeebDisplay to **KeebScreen**.
+- Whole repository licensed under **GPL-2.0-or-later** (previously
+  MIT/Apache-2.0 for the Rust crates).
+
+[0.1.0-alpha.1]: https://github.com/itsNiccoloSabatini/KeebScreen/commits/main
