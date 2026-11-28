@@ -25,6 +25,20 @@ pub fn encoded_len(width: u32, height: u32) -> usize {
     width as usize * page_count(height) as usize
 }
 
+/// Encodes a frame into page format. If the height is not a multiple of 8,
+/// the unused bits of the last page are zero.
+pub fn encode_ssd1306_pages(frame: &Frame) -> Vec<u8> {
+    let width = frame.width() as usize;
+    let mut out = vec![0u8; encoded_len(frame.width(), frame.height())];
+    for (i, &on) in frame.pixels().iter().enumerate() {
+        if on {
+            let (x, y) = (i % width, i / width);
+            out[(y / 8) * width + x] |= 1 << (y % 8);
+        }
+    }
+    out
+}
+
 /// Decodes a page-format buffer into a `width`x`height` frame.
 ///
 /// `bytes` must be exactly [`encoded_len`] long. If `height` is not a
@@ -108,5 +122,61 @@ mod tests {
                 actual: 511
             })
         );
+    }
+
+    /// Deterministic pseudo-random bytes (xorshift), no extra dev-dependency.
+    fn noise(len: usize, mut seed: u32) -> Vec<u8> {
+        (0..len)
+            .map(|_| {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as u8
+            })
+            .collect()
+    }
+
+    #[test]
+    fn encode_sets_lsb_for_top_pixel() {
+        let mut f = Frame::new(2, 8).unwrap();
+        f.set(0, 0, true);
+        f.set(1, 7, true);
+        assert_eq!(encode_ssd1306_pages(&f), vec![0x01, 0x80]);
+    }
+
+    #[test]
+    fn bytes_round_trip() {
+        for (w, h) in [(128, 32), (128, 64), (72, 40), (64, 32), (1, 8)] {
+            let bytes = noise(encoded_len(w, h), w * 31 + h);
+            let frame = decode_ssd1306_pages(&bytes, w, h).unwrap();
+            assert_eq!(encode_ssd1306_pages(&frame), bytes, "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn frame_round_trip_including_partial_pages() {
+        for (w, h) in [(128, 32), (72, 40), (64, 30), (5, 3), (17, 9)] {
+            let pixels = noise((w * h) as usize, w + h)
+                .into_iter()
+                .map(|b| b & 1 == 1)
+                .collect();
+            let frame = Frame::from_pixels(w, h, pixels).unwrap();
+            let bytes = encode_ssd1306_pages(&frame);
+            assert_eq!(bytes.len(), encoded_len(w, h));
+            assert_eq!(
+                decode_ssd1306_pages(&bytes, w, h).unwrap(),
+                frame,
+                "{w}x{h}"
+            );
+        }
+    }
+
+    #[test]
+    fn partial_page_padding_bits_are_zero() {
+        let mut f = Frame::new(1, 3).unwrap();
+        for y in 0..3 {
+            f.set(0, y, true);
+        }
+        assert_eq!(encode_ssd1306_pages(&f), vec![0b0000_0111]);
     }
 }

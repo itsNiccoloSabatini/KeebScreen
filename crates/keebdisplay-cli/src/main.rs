@@ -1,3 +1,4 @@
+mod convert;
 mod dump;
 
 use clap::{Parser, Subcommand};
@@ -12,6 +13,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Convert an image into a 1-bit frame (PNG preview and/or SSD1306 .bin).
+    Convert(convert::ConvertArgs),
     /// Analyse firmware dumps to find and recover bitmaps.
     #[command(subcommand)]
     Dump(dump::DumpCommand),
@@ -19,6 +22,7 @@ enum Command {
 
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
+        Command::Convert(args) => convert::run(args),
         Command::Dump(cmd) => dump::run(cmd),
     }
 }

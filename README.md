@@ -14,7 +14,8 @@ KeebDisplay manages the screen.
 
 - firmware-dump analysis (`keebdisplay dump render|extract`) to find and recover
   the original bitmap from *your own* firmware backup;
-- the core 1-bit frame model, SSD1306 page encoding and image dithering;
+- the core 1-bit frame model, SSD1306 page encoding and image dithering
+  (`keebdisplay convert`: Floyd–Steinberg, Atkinson or threshold);
 - a draft of the [raw HID protocol](docs/protocol.md).
 
 Scope for v1: monochrome 1-bit displays only (SSD1306, SH1106) on QMK/Vial.
@@ -66,6 +67,12 @@ Recover the image shown by your keyboard's stock firmware:
 just backup             # board in BOOTSEL mode -> backups/<timestamp>.bin
 just render 128         # PNGs of the dump interpreted as 128-px-wide SSD1306 pages
 just extract 0x1a2b0 512 128   # save the region you found into assets/private/
+```
+
+Convert an image for a 128×32 display:
+
+```sh
+keebdisplay convert logo.png -W 128 -H 32 --dither atkinson --preview out.png --bin out.bin
 ```
 
 `backups/` and `assets/private/` are git-ignored: logos found in vendor
