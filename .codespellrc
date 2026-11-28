@@ -1,5 +1,5 @@
 [codespell]
 context = 1
-skip = .git,*.lock,./target,./firmware/vial-qmk,./.devenv,./.direnv,LICENSE
+skip = .git,*.lock,./target,./firmware/vial-qmk,./.devenv,./.direnv,./LICENSE
 # Add false positives as comma separated words:
 # ignore-words-list = word1,word2

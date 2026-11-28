@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 //! Core library for `KeebScreen`: 1-bit frames, SSD1306 page encoding,
 //! image conversion and the raw HID protocol.
 //!

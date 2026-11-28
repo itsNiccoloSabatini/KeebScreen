@@ -40,7 +40,7 @@ protocol and the firmware module stay generic.
 
 ```text
 crates/            Rust host tool (core + CLI)
-firmware/modules/  QMK community module `keebscreen` (GPL)
+firmware/modules/  QMK community module `keebscreen`
 firmware/vial-qmk/ upstream vial-qmk, git submodule (untouched)
 boards/<name>/     per-device QMK profiles, symlinked into vial-qmk/keyboards
 docs/              protocol specification and notes
@@ -90,19 +90,19 @@ KERNEL=="hidraw*", ATTRS{idVendor}=="XXXX", ATTRS{idProduct}=="YYYY", MODE="0660
 
 ## License
 
-The project uses two licenses, split by directory:
+KeebScreen is licensed under the **GNU General Public License, version 2 or
+(at your option) any later version** (`GPL-2.0-or-later`); see
+[LICENSE](LICENSE). This covers the whole repository: the Rust crates, the
+firmware module, the board profiles and the helper scripts.
 
-- **Rust crates** (`crates/`) are dual-licensed under
-  [MIT](LICENSE-MIT) **or** [Apache-2.0](LICENSE-APACHE), at your option.
-  The host tool is independent of QMK and can be reused freely, including in
-  the browser build.
-- **Firmware module** (`firmware/modules/keebscreen/`) is licensed
-  **GPL-2.0-or-later** ([LICENSE](firmware/modules/keebscreen/LICENSE)), because it is
-  compiled into and derived from QMK, which is GPL.
+Why one GPL license for everything:
 
-Board profiles in `boards/` are QMK keyboard definitions and are likewise
-GPL-2.0-or-later. `firmware/vial-qmk` is a submodule under its own licenses.
+- **Consistency with QMK and Vial.** The firmware module and the board
+  profiles are compiled into QMK, which is GPL-2.0-or-later, so they must be
+  GPL anyway. Using the same license for the host tool keeps the project
+  simple to reason about.
+- **Compatibility with vial-gui.** Vial's GUI is GPL; a GPL host tool can
+  reuse or port its code (keycode tables, protocol handling) when the app
+  grows into keymap editing.
 
-Unless you explicitly state otherwise, any contribution intentionally
-submitted for inclusion in the Rust crates shall be dual-licensed as above,
-without any additional terms or conditions.
+`firmware/vial-qmk` is a git submodule under its own licenses.

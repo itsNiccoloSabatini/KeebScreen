@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
 """Decode a QMK keymap array (uint16 keycodes) from a firmware dump.
 
 Keycode names come from the vial-qmk submodule's quantum/keycodes.h, so they

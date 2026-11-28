@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 use thiserror::Error;
 
 /// Errors produced by `keebscreen-core`.

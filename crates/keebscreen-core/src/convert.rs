@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 //! Converting regular images into 1-bit [`Frame`]s: resize, then dither.
 
 use image::imageops::{self, FilterType};

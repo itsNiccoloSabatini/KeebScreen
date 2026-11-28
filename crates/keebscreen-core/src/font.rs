@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 //! Minimal 5x7 bitmap font for offset labels: hex digits and `x`.
 
 pub const GLYPH_WIDTH: u32 = 5;

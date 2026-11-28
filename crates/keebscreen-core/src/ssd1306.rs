@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 //! SSD1306/SH1106 "page" buffer format.
 //!
 //! The display RAM is split into horizontal *pages* 8 pixels tall. Each byte

@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 use std::fmt;
 
 use image::{GrayImage, Luma};

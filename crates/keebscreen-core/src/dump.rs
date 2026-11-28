@@ -1,3 +1,5 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+
 //! Firmware dump analysis: interpret arbitrary bytes as SSD1306 page data so
 //! bitmaps stored in a firmware image (logos, fonts, animations) become
 //! visible, and cut out the region that contains one.
