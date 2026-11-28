@@ -4,7 +4,6 @@
 board := "khor_mtt"
 
 # Vial keymap name inside the board profile.
-# TODO: confirm once the board profile has a real keymap.
 keymap := "vial"
 
 qmk_dir := justfile_directory() / "firmware/vial-qmk"
@@ -57,6 +56,12 @@ link:
 fw: link
     make -C {{qmk_dir}} {{board}}:{{keymap}}
 
+# Turn a 512-byte SSD1306 logo (from your own backup) into the git-ignored logo_private.h.
+logo src="assets/private/khor_fw_full_0x9712_w128.bin":
+    python3 tools/logo_header.py "{{src}}" "boards/{{board}}/keymaps/{{keymap}}/logo_private.h"
+    @# make's dependency files don't know about a header that didn't exist: force a rebuild.
+    touch "boards/{{board}}/keymaps/{{keymap}}/keymap.c"
+
 # Flash a UF2 with picotool. Put the board in BOOTSEL mode first (hold BOOT while plugging in).
 flash file=(qmk_dir / (board + "_" + keymap + ".uf2")):
     @echo "Flashing {{file}} — the board must be in BOOTSEL mode."
@@ -67,6 +72,14 @@ flash file=(qmk_dir / (board + "_" + keymap + ".uf2")):
 backup:
     mkdir -p backups
     picotool save -a "backups/$(date +%Y%m%d-%H%M%S).bin"
+
+# Print (does NOT run) the commands that restore a full-flash backup made with `just backup`.
+restore file:
+    @echo "WARNING: this overwrites the ENTIRE 2 MB flash (firmware and saved keymap)."
+    @echo "Put the board in BOOTSEL mode, then run:"
+    @echo
+    @echo "  picotool load -t bin -o 0x10000000 \"{{file}}\""
+    @echo "  picotool reboot"
 
 # Show everything picotool knows about the connected board (BOOTSEL mode).
 info:
