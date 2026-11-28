@@ -21,7 +21,8 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 - the core 1-bit frame model, SSD1306 page encoding and image dithering
   (`keebscreen convert`: Floyd–Steinberg, Atkinson or threshold);
 - a draft of the [raw HID protocol](docs/protocol.md), and the type skeleton
-  of the transport, VIA/Vial and display modules in `keebscreen-core`.
+  of the transport, VIA/Vial and display modules in `keebscreen-core`;
+- a parity firmware for the reference board, equivalent to the stock one.
 
 Scope for v1: monochrome 1-bit displays only (SSD1306, SH1106) on QMK/Vial.
 No color LCDs, no ZMK/KMK.
@@ -54,8 +55,8 @@ docs/              roadmap, protocol specification and notes
 
 ## Reference device
 
-The first target is the **KHOR x MTT Macropad** (12 keys, small OLED, Vial,
-probably an RP2040 Pro Micro). See [`boards/khor_mtt/`](boards/khor_mtt/README.md)
+The first target is the **KHOR x MTT Macropad** (12 keys, 128×32 OLED, Vial,
+RP2040 Pro Micro). See [`boards/khor_mtt/`](boards/khor_mtt/README.md)
 for what is known and what still needs verifying.
 
 ## Getting started
@@ -74,6 +75,15 @@ Recover the image shown by your keyboard's stock firmware:
 just backup             # board in BOOTSEL mode -> backups/<timestamp>.bin
 just render backups/<file>.bin 128   # PNGs of the dump as 128-px-wide SSD1306 pages
 just extract backups/<file>.bin 0x1a2b0 512 128   # save a region into assets/private/
+```
+
+Build the parity firmware for the reference board (details in
+[`boards/khor_mtt`](boards/khor_mtt/README.md)):
+
+```sh
+just logo               # optional: stock logo from assets/private/ (git-ignored header)
+just fw                 # -> firmware/vial-qmk/khor_mtt_vial.uf2
+just restore backups/<file>.bin   # prints the commands to restore a full backup
 ```
 
 Convert an image for a 128×32 display:
