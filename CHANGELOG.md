@@ -18,10 +18,23 @@ First development snapshot. Nothing talks to a keyboard yet.
   - `convert`: turn an image into a 1-bit frame (PNG preview and/or raw
     SSD1306 `.bin`) with fit/fill/stretch resizing, Floyd–Steinberg,
     Atkinson or threshold dithering, inversion and rotation.
+- **GUI** (`keebscreen-gui`, egui, native and web via trunk):
+  - Devices: raw HID discovery by usage page `0xFF60` / usage `0x61`
+    (hidapi natively, WebHID in the browser) with VIA, Vial and KeebScreen
+    badges from read-only probes;
+  - Image: open or drag & drop, resize, dithering, inversion, rotation, live
+    pixel-perfect OLED preview with zoom and grid, export to `.bin`, `.png`
+    and QMK C header;
+  - Firmware explorer: virtualized page view of flash dumps (2 MB and up)
+    with selectable width, offset ruler, hover offsets, mouse selection,
+    hexdump and extraction;
+  - Display and Keymap sections shown as not yet available;
+  - light and dark theme.
 - **Core** (`keebscreen-core`): 1-bit frame model with rotation, SSD1306
-  page encoding/decoding, image conversion and dithering, dump rendering;
-  type skeletons for the raw HID transport, VIA/Vial and display protocols
-  and device capabilities.
+  page encoding/decoding, image conversion and dithering, dump rendering,
+  PNG and C header export; raw HID transport with an optional hidapi
+  backend; read-only probes (VIA protocol version, Vial keyboard ID, display
+  `GET_INFO`) and capability detection.
 - **Reverse-engineering tools** (`tools/re/`): find `pin_t` arrays and
   literal references, decompress the Vial definition and decode keymaps in
   RP2040 firmware dumps.

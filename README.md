@@ -14,14 +14,18 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 
 ## Status
 
-🚧 **Early work in progress.** Nothing talks to a keyboard yet. What exists today:
+🚧 **Early work in progress** (`0.1.0-alpha.1`). The app can detect
+keyboards but doesn't change anything on them yet. What exists today:
 
+- a desktop and web **GUI** (`keebscreen-gui`): device detection with
+  VIA/Vial/KeebScreen badges, image conversion with a live OLED preview, and
+  a firmware explorer for flash dumps;
 - firmware-dump analysis (`keebscreen dump render|extract`) to find and recover
   the original bitmap from *your own* firmware backup;
 - the core 1-bit frame model, SSD1306 page encoding and image dithering
   (`keebscreen convert`: Floyd–Steinberg, Atkinson or threshold);
-- a draft of the [raw HID protocol](docs/protocol.md), and the type skeleton
-  of the transport, VIA/Vial and display modules in `keebscreen-core`;
+- read-only capability probes (VIA protocol version, Vial keyboard ID,
+  KeebScreen `GET_INFO`) and a draft of the [raw HID protocol](docs/protocol.md);
 - a parity firmware for the reference board, equivalent to the stock one.
 
 Scope for v1: monochrome 1-bit displays only (SSD1306, SH1106) on QMK/Vial.
@@ -39,14 +43,14 @@ KeebScreen has two halves:
    - `keebscreen-core` — frames, SSD1306 format, dithering, raw HID
      transport, VIA/Vial and display protocols, capability detection;
    - `keebscreen-cli` — the `keebscreen` binary;
-   - `keebscreen-gui` — *planned*: egui app, native (`hidapi`) and in the
-     browser (wasm + WebHID).
+   - `keebscreen-gui` — egui app, native (`hidapi`) and in the browser
+     (wasm + WebHID); UI only, all logic comes from the core.
 
 Everything tied to a specific device lives in `boards/<name>/`; the core, the
 protocol and the firmware module stay generic.
 
 ```text
-crates/            Rust host tool (core + CLI)
+crates/            Rust host tool (core, CLI, GUI)
 firmware/modules/  QMK community module `keebscreen`
 firmware/vial-qmk/ upstream vial-qmk, git submodule (untouched)
 boards/<name>/     per-device QMK profiles, symlinked into vial-qmk/keyboards
@@ -58,6 +62,29 @@ docs/              roadmap, protocol specification and notes
 The first target is the **KHOR x MTT Macropad** (12 keys, 128×32 OLED, Vial,
 RP2040 Pro Micro). See [`boards/khor_mtt/`](boards/khor_mtt/README.md)
 for what is known and what still needs verifying.
+
+## GUI
+
+<!-- TODO: replace with real screenshots -->
+> 📷 *Screenshots coming soon: Devices, Image, Firmware explorer.*
+
+| Section           | What it does                                                                                                                              |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed` |
+| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header            |
+| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`               |
+| Display, Keymap   | shown but disabled until the firmware module (Display) and phase 2 of the roadmap (Keymap) exist                                          |
+
+```sh
+just gui                # native app (Linux, Windows, macOS)
+just web                # web app on http://127.0.0.1:8080 (trunk; WebHID needs Chrome/Edge)
+just web-build          # static build in crates/keebscreen-gui/dist/
+```
+
+On NixOS the dev shell sets `LD_LIBRARY_PATH` for Wayland/X11, Vulkan and
+the host GPU driver. In the browser, WebHID only works on `localhost` or
+HTTPS, and serial numbers are not exposed, so the Vial serial check is
+native-only.
 
 ## Getting started
 

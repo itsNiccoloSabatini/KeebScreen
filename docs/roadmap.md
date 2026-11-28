@@ -52,13 +52,16 @@ placeholder ID `feed:0001`.
 
 `keebscreen-core` holds everything protocol-related, independent of the UI:
 
-| Module                       | Role                                                            | State                 |
-| ---------------------------- | --------------------------------------------------------------- | --------------------- |
-| `transport`                  | raw HID: select by usage page/usage, 32-byte reports            | types, backend TODO   |
-| `via`                        | VIA/Vial protocol                                               | placeholder (phase 2) |
-| `display`                    | KeebScreen display protocol ([spec](protocol.md))               | types, framing TODO   |
-| `device`                     | `Capabilities` probed from a device, drives which sections show | types, probing TODO   |
-| `convert`, `ssd1306`, `dump` | images → 1-bit frames, SSD1306 pages, dump analysis             | implemented           |
+| Module                       | Role                                                            | State                                      |
+| ---------------------------- | --------------------------------------------------------------- | ------------------------------------------ |
+| `transport`                  | raw HID: select by usage page/usage, 32-byte reports            | hidapi backend (native); WebHID in the GUI |
+| `via`                        | VIA/Vial protocol                                               | read-only probes; the rest is phase 2      |
+| `display`                    | KeebScreen display protocol ([spec](protocol.md))               | `GET_INFO`; uploads TODO                   |
+| `device`                     | `Capabilities` probed from a device, drives which sections show | sans-IO probe                              |
+| `convert`, `ssd1306`, `dump` | images → 1-bit frames, SSD1306 pages, dump analysis             | implemented                                |
+| `export`                     | PNG previews and QMK C headers                                  | implemented                                |
 
-The CLI and the planned GUI (egui, native via `hidapi` and in the browser via
-wasm + WebHID) are thin layers over the core.
+The CLI and the GUI (`keebscreen-gui`: egui, native via `hidapi` and in the
+browser via wasm + WebHID) are thin layers over the core: the GUI only moves
+reports and draws, it never re-implements conversion, decoding or protocol
+parsing.
