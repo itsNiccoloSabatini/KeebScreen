@@ -31,7 +31,8 @@ maintainer's explicit OK.** Read-only steps can always be run. Back up first
   layer image → the keymap's default image (or
   `keebscreen display boot default`); replug: the logo (or placeholder) is
   back, Display still lists every saved slot with its thumbnail.
-- [ ] **Saved images survive a firmware update.** With a saved startup
+- [x] **Saved images survive a firmware update.** 2026-11-29 (module 0.2
+  → 0.3, phase 2 step 1). With a saved startup
   image: `just fw`, hold BOOTSEL while plugging in, `just flash`. After
   boot the saved image is shown and `display info` lists the same saved
   slots (the Vial keymap resets, as with any new build). Done together with
@@ -88,33 +89,41 @@ default. To undo, pick the original keys again in the **Basic** tab.
 
 ### Procedure
 
-- [ ] 1. **Flash module 0.3** (OK given 2026-11-29). The maintainer puts
+- [x] 1. **Flash module 0.3** (OK given 2026-11-29). The maintainer puts
   the board in BOOTSEL; `just backup`; `just flash`. After boot:
   Devices shows `KeebScreen v0.3.0`, `display info` still lists slot 0 as
   saved and as the base image, and slot 0's image is on screen (also ticks
-  phase 1b "saved images survive a firmware update"). The new build resets
+  phase 1b "saved images survive a firmware update"). Done 2026-11-29:
+  backup `backups/20261129-140250.bin`, slot 0 kept and shown at boot. The new build resets
   Vial's keymap: set `MO(1)` (and `DF(1)`/`DF(0)`) as above.
-- [ ] 2. Save a different image to slot 1 without changing the base:
+- [x] 2. Save a different image to slot 1 without changing the base:
   `keebscreen display send b.png --save --slot 1 --keep-boot`.
-- [ ] 3. **First write of the layer map** (OK given 2026-11-29):
+- [x] 3. **First write of the layer map** (OK given 2026-11-29):
   `keebscreen display layer 1 1`. It reports the flash write and its
   duration; `display info` shows `layers active 0, images: 1→1`.
-- [ ] 4. Hold `MO(1)`: slot 1's image; release: the base image (slot 0).
+  2026-11-29: slot 1 saved in 35 ms, layer map written in 34 ms.
+- [x] 4. Hold `MO(1)`: slot 1's image; release: the base image (slot 0).
   While holding, Keymap shows "Layer 1 (active)" and Display marks layer 1
   "active".
-- [ ] 5. Replug, hold `MO(1)`: still slot 1 (the map is in flash).
-- [ ] 6. While holding `MO(1)`, Send a preview: the preview shows; release
+- [x] 5. Replug, hold `MO(1)`: still slot 1 (the map is in flash).
+- [x] 6. While holding `MO(1)`, Send a preview: the preview shows; release
   and hold again: slot 1 is back (Send wins until the next layer change).
-- [ ] 7. **Default layer:** press `DF(1)`: slot 1 shows without holding
+  2026-11-29, done with `DF(1)` held as the active layer: the preview
+  showed on layer 1, `DF(0)` kept the preview (it is the base image until a
+  reset), `DF(1)` and `MO(1)` brought slot 1 back.
+- [x] 7. **Default layer:** press `DF(1)`: slot 1 shows without holding
   anything, Keymap marks layer 1 active; press `DF(0)`: the base image.
-- [ ] 8. **Layer 0 is the base:** `keebscreen display layer 0 1` is refused
+- [x] 8. **Layer 0 is the base:** `keebscreen display layer 0 1` is refused
   with a hint to use `display boot`; Display has no layer 0 row. Set Base
   layer image → the keymap's default image: layer 0 shows the logo,
   holding `MO(1)` still shows slot 1; replug: logo at startup.
-- [ ] 9. Display shows only layers 1–3 (the board has 4 layers), each with
+  2026-11-29: done from the GUI selector (35 ms); the layer map survived
+  the header rewrite.
+- [x] 9. Display shows only layers 1–3 (the board has 4 layers), each with
   a selector and a thumbnail; "same as base" on layer 1 (or
   `display layer 1 none`): holding `MO(1)` shows the base image.
-- [ ] 10. Erase saved images: no slots, no layer images, default image at
+- [ ] 10. *Deferred (2026-11-29: the saved images are kept for now).*
+  Erase saved images: no slots, no layer images, default image at
   startup.
-- [ ] 11. Typing on layer 1 while changing the map: no key lost (one
-  sector erase per change).
+- [ ] 11. *Deferred (2026-11-29).* Typing on layer 1 while changing the
+  map: no key lost (one sector erase per change).
