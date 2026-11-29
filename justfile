@@ -102,7 +102,7 @@ extract file offset len width *opts:
 
 # Run the desktop GUI.
 gui:
-    cargo run --release -p keebscreen-gui
+    KEEBSCREEN_BACKUPS="{{ justfile_directory() }}/backups" cargo run --release -p keebscreen-gui
 
 # Serve the web GUI (wasm + WebHID, Chromium-based browsers) on http://127.0.0.1:8080.
 web:
