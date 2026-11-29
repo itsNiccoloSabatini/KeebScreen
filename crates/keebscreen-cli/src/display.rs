@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! `keebscreen display`: talk to the `keebscreen` firmware module over raw
-//! HID. Everything stays in the keyboard's RAM: a reboot brings back the
-//! keymap's default image.
+//! HID. `send` alone is a preview in the keyboard's RAM; only `send --save`,
+//! `boot` and `erase` write the keyboard's flash.
 
-use std::io::Write as _;
+use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
 
 use anyhow::{Context, Result, anyhow, bail};
 use clap::{Args, Subcommand};
-use keebscreen_core::display::DisplayInfo;
 use keebscreen_core::display::client::DisplayClient;
+use keebscreen_core::display::{Boot, DisplayInfo, WriteReport};
 use keebscreen_core::transport::HidInterfaceInfo;
 use keebscreen_core::transport::native::{HidapiTransport, api, list_raw_hid};
 use keebscreen_core::{ConvertOptions, Error, convert_image};
@@ -21,10 +21,17 @@ use crate::convert::{DitherArg, ResizeArg};
 pub enum DisplayCommand {
     /// Show what the display module reports (read-only).
     Info(DeviceArgs),
-    /// Convert an image to the display's size and show it (RAM only).
+    /// Convert an image to the display's size and show it (a preview in RAM;
+    /// `--save` also stores it in flash as the startup image).
     Send(SendArgs),
-    /// Go back to the keymap's default image.
+    /// Go back to the keymap's default image (until the next power-up).
     Reset(DeviceArgs),
+    /// Choose what the display shows at power-up: a saved slot, `default`
+    /// (the keymap's image) or `off`. Writes the keyboard's flash.
+    Boot(BootArgs),
+    /// Erase every saved image; the keyboard starts with its default image
+    /// again. Writes the keyboard's flash.
+    Erase(EraseArgs),
 }
 
 #[derive(Args)]
@@ -49,8 +56,46 @@ pub struct SendArgs {
     /// Swap lit and unlit pixels.
     #[arg(short, long)]
     invert: bool,
+    /// Also store the image in the keyboard's flash and show it at power-up.
+    #[arg(long)]
+    save: bool,
+    /// Slot to use (0 to slot count − 1, see `display info`).
+    #[arg(long, default_value_t = 0)]
+    slot: u8,
+    /// With `--save`: store the image but keep the current startup choice.
+    #[arg(long, requires = "save")]
+    keep_boot: bool,
     #[command(flatten)]
     device: DeviceArgs,
+}
+
+#[derive(Args)]
+pub struct BootArgs {
+    /// A saved slot number, `default` or `off`.
+    #[arg(value_parser = parse_boot)]
+    target: Boot,
+    #[command(flatten)]
+    device: DeviceArgs,
+}
+
+#[derive(Args)]
+pub struct EraseArgs {
+    /// Don't ask for confirmation (for scripts).
+    #[arg(short, long)]
+    yes: bool,
+    #[command(flatten)]
+    device: DeviceArgs,
+}
+
+fn parse_boot(s: &str) -> Result<Boot, String> {
+    match s {
+        "default" => Ok(Boot::Default),
+        "off" => Ok(Boot::Off),
+        n => n
+            .parse()
+            .map(Boot::Slot)
+            .map_err(|_| format!("expected a slot number, `default` or `off`, got `{n}`")),
+    }
 }
 
 pub fn run(cmd: DisplayCommand) -> Result<()> {
@@ -67,6 +112,52 @@ pub fn run(cmd: DisplayCommand) -> Result<()> {
             println!("{}: back to the default image", name(&iface));
             Ok(())
         }
+        DisplayCommand::Boot(args) => {
+            let (iface, mut client, info) = connect(&args.device)?;
+            let report = client.set_boot(&info, args.target)?;
+            println!(
+                "{}: at power-up: {}{}",
+                name(&iface),
+                args.target,
+                describe_write(report)
+            );
+            Ok(())
+        }
+        DisplayCommand::Erase(args) => erase(&args),
+    }
+}
+
+fn erase(args: &EraseArgs) -> Result<()> {
+    let (iface, mut client, info) = connect(&args.device)?;
+    let (used, _) = info.storage_usage();
+    if !args.yes {
+        print!(
+            "Erase {} saved image(s) ({used} bytes) from {}? The keyboard will start with its default image. [y/N] ",
+            info.stored_slots.count_ones(),
+            name(&iface)
+        );
+        std::io::stdout().flush()?;
+        let mut answer = String::new();
+        std::io::stdin().lock().read_line(&mut answer)?;
+        if !matches!(answer.trim(), "y" | "Y" | "yes") {
+            println!("Nothing erased.");
+            return Ok(());
+        }
+    }
+    let report = client.erase_storage(&info)?;
+    println!(
+        "{}: saved images erased{}",
+        name(&iface),
+        describe_write(report)
+    );
+    Ok(())
+}
+
+fn describe_write(report: WriteReport) -> String {
+    if report.written {
+        format!(" (flash written, keyboard busy {} ms)", report.ms)
+    } else {
+        " (already so: nothing written)".to_owned()
     }
 }
 
@@ -83,17 +174,30 @@ fn send(args: &SendArgs) -> Result<()> {
         ..ConvertOptions::new(u32::from(info.width), u32::from(info.height))
     };
     let frame = convert_image(&image, &opts)?;
-    client.send_frame(&info, &frame, |done, total| {
+    let progress = |done, total| {
         print!("\rsending {done}/{total}");
         let _ = std::io::stdout().flush();
-    })?;
-    println!(
-        "\r{}: showing {} ({}×{}, RAM only)",
+    };
+    let what = format!(
+        "{}: showing {} ({}×{}) from slot {}",
         name(&iface),
         args.input.display(),
         info.width,
-        info.height
+        info.height,
+        args.slot
     );
+    if args.save {
+        let report = client.save_frame(&info, &frame, args.slot, !args.keep_boot, progress)?;
+        let boot = if args.keep_boot {
+            ""
+        } else {
+            ", startup image"
+        };
+        println!("\r{what}, saved{boot}{}", describe_write(report));
+    } else {
+        client.send_frame(&info, &frame, args.slot, progress)?;
+        println!("\r{what} (preview: until reset or power-off)");
+    }
     Ok(())
 }
 
@@ -159,14 +263,27 @@ fn print_info(iface: &HidInterfaceInfo, info: &DisplayInfo) {
         "slots       {} × {} bytes, max chunk {}",
         info.slot_count, info.slot_size, info.max_chunk
     );
-    println!(
-        "storage     {}",
-        if info.has_persistent_storage() {
-            "persistent"
-        } else {
-            "RAM only (lost on reboot)"
+    if info.has_persistent_storage() {
+        let (used, total) = info.storage_usage();
+        let stored: Vec<String> = (0..info.slot_count)
+            .filter(|&s| info.is_stored(s))
+            .map(|s| s.to_string())
+            .collect();
+        println!(
+            "storage     flash, {used}/{total} bytes used, saved slots: {}",
+            if stored.is_empty() {
+                "none".to_owned()
+            } else {
+                stored.join(", ")
+            }
+        );
+        println!("at startup  {}", info.boot());
+        if info.last_write_ms > 0 {
+            println!("last write  {} ms (keyboard busy)", info.last_write_ms);
         }
-    );
+    } else {
+        println!("storage     RAM only (lost on reboot)");
+    }
     let mode = match info.mode {
         0 => "FIRMWARE (default image)".to_owned(),
         1 => "OFF".to_owned(),
