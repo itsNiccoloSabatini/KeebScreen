@@ -21,10 +21,22 @@ use super::{
 use crate::{Error, Result};
 
 /// Bytes per `READ` command while dumping.
-pub const READ_CHUNK: u32 = 4096;
+pub const READ_CHUNK: u32 = 16 * 1024;
 
-#[cfg(not(target_arch = "wasm32"))]
+/// Per-transfer timeout natively. `WebUSB` has no timeouts; nusb ignores it there.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Completes an nusb operation: blocking natively (nusb has no runtime of its
+/// own there unless built with `smol`/`tokio`), awaited in the browser.
+macro_rules! complete {
+    ($op:expr) => {{
+        #[cfg(not(target_arch = "wasm32"))]
+        let output = nusb::MaybeFuture::wait($op);
+        #[cfg(target_arch = "wasm32")]
+        let output = $op.await;
+        output
+    }};
+}
 
 fn usb_err(e: impl std::fmt::Display) -> Error {
     Error::Usb(e.to_string())
@@ -66,8 +78,12 @@ pub struct Picoboot {
 
 impl Picoboot {
     /// Opens the device, claims its PICOBOOT interface and resets its state.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(clippy::unused_async, clippy::unused_async_trait_impl)
+    )]
     pub async fn open(info: &DeviceInfo) -> Result<Self> {
-        let device = info.open().await.map_err(usb_err)?;
+        let device = complete!(info.open()).map_err(usb_err)?;
         let (number, in_addr, out_addr) = {
             let config = device.active_configuration().map_err(usb_err)?;
             config
@@ -89,7 +105,7 @@ impl Picoboot {
                 })
                 .ok_or_else(|| Error::Usb("no PICOBOOT interface on this device".into()))?
         };
-        let interface = device.claim_interface(number).await.map_err(usb_err)?;
+        let interface = complete!(device.claim_interface(number)).map_err(usb_err)?;
         let ep_out = interface.endpoint::<Bulk, Out>(out_addr).map_err(usb_err)?;
         let ep_in = interface.endpoint::<Bulk, In>(in_addr).map_err(usb_err)?;
         let mut picoboot = Self {
@@ -103,6 +119,10 @@ impl Picoboot {
     }
 
     /// Interface reset: aborts any half-done command, clears stalls.
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(clippy::unused_async, clippy::unused_async_trait_impl)
+    )]
     async fn reset(&mut self) -> Result<()> {
         let data = ControlOut {
             control_type: ControlType::Vendor,
@@ -112,16 +132,13 @@ impl Picoboot {
             index: u16::from(self.interface.interface_number()),
             data: &[],
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let done = self.interface.control_out(data, TIMEOUT).await;
-        #[cfg(target_arch = "wasm32")]
-        let done = self
-            .interface
-            .control_out(data, std::time::Duration::ZERO)
-            .await;
-        done.map_err(usb_err)
+        complete!(self.interface.control_out(data, TIMEOUT)).map_err(usb_err)
     }
 
+    #[cfg_attr(
+        not(target_arch = "wasm32"),
+        allow(clippy::unused_async, clippy::unused_async_trait_impl)
+    )]
     async fn status(&self) -> Option<CommandStatus> {
         let data = ControlIn {
             control_type: ControlType::Vendor,
@@ -131,13 +148,7 @@ impl Picoboot {
             index: u16::from(self.interface.interface_number()),
             length: request::COMMAND_STATUS_LEN,
         };
-        #[cfg(not(target_arch = "wasm32"))]
-        let raw = self.interface.control_in(data, TIMEOUT).await;
-        #[cfg(target_arch = "wasm32")]
-        let raw = self
-            .interface
-            .control_in(data, std::time::Duration::ZERO)
-            .await;
+        let raw = complete!(self.interface.control_in(data, TIMEOUT));
         CommandStatus::parse(&raw.ok()?)
     }
 
