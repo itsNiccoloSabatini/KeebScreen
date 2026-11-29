@@ -2,7 +2,7 @@
 
 //! `keebscreen display`: talk to the `keebscreen` firmware module over raw
 //! HID. `send` alone is a preview in the keyboard's RAM; only `send --save`,
-//! `boot` and `erase` write the keyboard's flash.
+//! `boot`, `layer` and `erase` write the keyboard's flash.
 
 use std::io::{BufRead as _, Write as _};
 use std::path::PathBuf;
@@ -32,6 +32,34 @@ pub enum DisplayCommand {
     /// Erase every saved image; the keyboard starts with its default image
     /// again. Writes the keyboard's flash.
     Erase(EraseArgs),
+    /// Show a saved slot while a layer is the highest active one (`none`:
+    /// that layer shows the startup/default image). Writes the keyboard's
+    /// flash; firmware without storage keeps it in RAM until power-off.
+    Layer(LayerArgs),
+}
+
+#[derive(Args)]
+pub struct LayerArgs {
+    /// Layer number (0–15).
+    layer: u8,
+    /// A saved slot number, or `none`.
+    #[arg(value_parser = parse_layer_slot)]
+    slot: LayerSlot,
+    #[command(flatten)]
+    device: DeviceArgs,
+}
+
+#[derive(Clone, Copy)]
+pub struct LayerSlot(Option<u8>);
+
+fn parse_layer_slot(s: &str) -> Result<LayerSlot, String> {
+    match s {
+        "none" => Ok(LayerSlot(None)),
+        n => n
+            .parse()
+            .map(|n| LayerSlot(Some(n)))
+            .map_err(|_| format!("expected a slot number or `none`, got `{n}`")),
+    }
 }
 
 #[derive(Args)]
@@ -124,6 +152,22 @@ pub fn run(cmd: DisplayCommand) -> Result<()> {
             Ok(())
         }
         DisplayCommand::Erase(args) => erase(&args),
+        DisplayCommand::Layer(args) => {
+            let (iface, mut client, info) = connect(&args.device)?;
+            let persist = info.has_persistent_storage();
+            let report = client.set_layer(&info, args.layer, args.slot.0, persist)?;
+            let what = match args.slot.0 {
+                Some(s) => format!("slot {s}"),
+                None => "no image of its own (startup/default image)".to_owned(),
+            };
+            let saved = if persist {
+                describe_write(report)
+            } else {
+                " (RAM only: no storage on this firmware)".to_owned()
+            };
+            println!("{}: layer {}: {what}{saved}", name(&iface), args.layer);
+            Ok(())
+        }
     }
 }
 
@@ -201,7 +245,7 @@ fn send(args: &SendArgs) -> Result<()> {
     Ok(())
 }
 
-fn name(iface: &HidInterfaceInfo) -> String {
+pub(crate) fn name(iface: &HidInterfaceInfo) -> String {
     iface
         .product
         .clone()
@@ -248,6 +292,15 @@ fn connect(
     }
 }
 
+fn client_layer_map(
+    iface: &HidInterfaceInfo,
+    info: &DisplayInfo,
+) -> keebscreen_core::Result<keebscreen_core::display::LayerMap> {
+    let api = api()?;
+    let mut client = DisplayClient::new(HidapiTransport::open(&api, iface)?);
+    client.layer_map(info)
+}
+
 fn print_info(iface: &HidInterfaceInfo, info: &DisplayInfo) {
     let (maj, min, patch) = info.module_version;
     println!("device      {} ({})", name(iface), iface.path);
@@ -283,6 +336,28 @@ fn print_info(iface: &HidInterfaceInfo, info: &DisplayInfo) {
         }
     } else {
         println!("storage     RAM only (lost on reboot)");
+    }
+    if info.has_layer_map() {
+        match client_layer_map(iface, info) {
+            Ok(map) => {
+                let entries: Vec<String> = map
+                    .slots
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(l, s)| s.map(|s| format!("{l}→{s}")))
+                    .collect();
+                println!(
+                    "layers      active {}, images: {}",
+                    map.active_layer,
+                    if entries.is_empty() {
+                        "none".to_owned()
+                    } else {
+                        entries.join(", ")
+                    }
+                );
+            }
+            Err(e) => println!("layers      can't read the layer map: {e}"),
+        }
     }
     let mode = match info.mode {
         0 => "FIRMWARE (default image)".to_owned(),

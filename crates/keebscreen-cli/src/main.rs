@@ -3,6 +3,7 @@
 mod convert;
 mod display;
 mod dump;
+mod keymap;
 
 use clap::{Parser, Subcommand};
 
@@ -21,6 +22,9 @@ enum Command {
     /// Show images on the keyboard's display (needs the KeebScreen firmware module).
     #[command(subcommand)]
     Display(display::DisplayCommand),
+    /// Read the keymap of a Vial keyboard (read-only).
+    #[command(subcommand)]
+    Keymap(keymap::KeymapCommand),
     /// Analyse firmware dumps to find and recover bitmaps.
     #[command(subcommand)]
     Dump(dump::DumpCommand),
@@ -31,6 +35,7 @@ fn main() -> anyhow::Result<()> {
         Command::Convert(args) => convert::run(&args),
         Command::Display(cmd) => display::run(cmd),
         Command::Dump(cmd) => dump::run(cmd),
+        Command::Keymap(cmd) => keymap::run(cmd),
     }
 }
 
