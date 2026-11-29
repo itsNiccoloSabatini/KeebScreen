@@ -14,14 +14,26 @@ use nusb::transfer::{
 use nusb::{DeviceSelector, Endpoint, Interface};
 
 use super::{
-    Command, CommandStatus, Exclusive, FLASH_BASE, FlashSize, INTERFACE_CLASS, RP2040_BOOTSEL_PID,
-    RPI_VID, SIZE_PROBE_LEN, Step, guess_flash_size, read_chunks, request, size_probe_offsets,
-    validate_size,
+    Command, CommandStatus, Exclusive, FLASH_BASE, FLASH_SECTOR, FlashSize, INTERFACE_CLASS,
+    RP2040_BOOTSEL_PID, RPI_VID, SIZE_PROBE_LEN, Step, guess_flash_size, read_chunks, request,
+    restore_plan, size_probe_offsets, validate_size,
 };
 use crate::{Error, Result};
 
 /// Bytes per `READ` command while dumping.
 pub const READ_CHUNK: u32 = 16 * 1024;
+
+/// Delay before the board leaves BOOTSEL after a restore.
+pub const REBOOT_DELAY_MS: u32 = 500;
+
+/// Stage of [`Picoboot::restore_flash`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestorePhase {
+    /// Erasing and programming sectors.
+    Writing,
+    /// Reading back and comparing with the image.
+    Verifying,
+}
 
 /// Per-transfer timeout natively. `WebUSB` has no timeouts; nusb ignores it there.
 const TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
@@ -191,8 +203,14 @@ impl Picoboot {
         Ok(data)
     }
 
-    /// Runs one command and returns its IN data (empty for no-data commands).
+    /// Runs a command without OUT data and returns its IN data (empty for
+    /// no-data commands).
     pub async fn command(&mut self, cmd: &Command) -> Result<Vec<u8>> {
+        self.command_with_data(cmd, &[]).await
+    }
+
+    /// Runs one command; `out` is the OUT data phase (`WRITE` only).
+    async fn command_with_data(&mut self, cmd: &Command, out: &[u8]) -> Result<Vec<u8>> {
         self.token = self.token.wrapping_add(1);
         let packet = cmd.encode(self.token);
         let mut data = Vec::new();
@@ -211,6 +229,11 @@ impl Picoboot {
                         )))
                     }
                 }),
+                Step::DataOut(len) if len == out.len() => self.bulk_out(out).await,
+                Step::DataOut(len) => Err(Error::Usb(format!(
+                    "data phase needs {len} bytes, got {}",
+                    out.len()
+                ))),
                 Step::AckIn => self.bulk_in(0).await.map(|_| ()),
             };
             if let Err(e) = result {
@@ -240,24 +263,12 @@ impl Picoboot {
         size: FlashSize,
         mut progress: impl FnMut(u32, u32),
     ) -> Result<Vec<u8>> {
-        self.command(&Command::exclusive_access(Exclusive::Yes))
-            .await?;
-        self.command(&Command::exit_xip()).await?;
+        self.prepare().await?;
         let size = match size {
             FlashSize::Bytes(n) => validate_size(n)?,
-            FlashSize::Auto => {
-                let first = self.read(FLASH_BASE, SIZE_PROBE_LEN).await?;
-                let mut probes = Vec::new();
-                for offset in size_probe_offsets() {
-                    probes.push((
-                        offset,
-                        self.read(FLASH_BASE + offset, SIZE_PROBE_LEN).await?,
-                    ));
-                }
-                guess_flash_size(&first, &probes).ok_or_else(|| {
-                    Error::Usb("the flash looks erased: pick a size instead of Auto".into())
-                })?
-            }
+            FlashSize::Auto => self.guess_size().await?.ok_or_else(|| {
+                Error::Usb("the flash looks erased: pick a size instead of Auto".into())
+            })?,
         };
         let mut out = Vec::with_capacity(size as usize);
         let mut done = 0;
@@ -268,5 +279,85 @@ impl Picoboot {
             progress(done, size);
         }
         Ok(out)
+    }
+
+    /// Blocks mass-storage writes and leaves XIP so the boot ROM can access
+    /// the flash directly.
+    async fn prepare(&mut self) -> Result<()> {
+        self.command(&Command::exclusive_access(Exclusive::Yes))
+            .await?;
+        self.command(&Command::exit_xip()).await?;
+        Ok(())
+    }
+
+    /// Flash size from address mirroring; `None` if the flash start is erased.
+    async fn guess_size(&mut self) -> Result<Option<u32>> {
+        let first = self.read(FLASH_BASE, SIZE_PROBE_LEN).await?;
+        let mut probes = Vec::new();
+        for offset in size_probe_offsets() {
+            probes.push((
+                offset,
+                self.read(FLASH_BASE + offset, SIZE_PROBE_LEN).await?,
+            ));
+        }
+        Ok(guess_flash_size(&first, &probes))
+    }
+
+    /// **Writes** `image` to the flash from [`FLASH_BASE`]: erases every
+    /// sector the image covers, programs it, then reads everything back and
+    /// compares. Flash past the end of the image is left untouched. Fails
+    /// before erasing anything if the image is larger than the flash.
+    pub async fn restore_flash(
+        &mut self,
+        image: &[u8],
+        mut progress: impl FnMut(RestorePhase, u32, u32),
+    ) -> Result<()> {
+        let plan = restore_plan(image)?;
+        let total =
+            u32::try_from(image.len()).map_err(|_| Error::InvalidOption("image too large"))?;
+        self.prepare().await?;
+        if let Some(size) = self.guess_size().await?
+            && total > size
+        {
+            return Err(Error::Usb(format!(
+                "the image ({total} bytes) is larger than this board's flash ({size} bytes)"
+            )));
+        }
+
+        progress(RestorePhase::Writing, 0, total);
+        for sector in &plan {
+            self.command(&Command::flash_erase(sector.addr, FLASH_SECTOR)?)
+                .await?;
+            if let Some(data) = &sector.data {
+                let len = u32::try_from(data.len())
+                    .map_err(|_| Error::InvalidOption("sector too large"))?;
+                self.command_with_data(&Command::write(sector.addr, len)?, data)
+                    .await?;
+            }
+            let done = (sector.addr - FLASH_BASE + FLASH_SECTOR).min(total);
+            progress(RestorePhase::Writing, done, total);
+        }
+
+        progress(RestorePhase::Verifying, 0, total);
+        for (addr, len) in read_chunks(total, READ_CHUNK) {
+            let start = (addr - FLASH_BASE) as usize;
+            let expected = &image[start..start + len as usize];
+            let actual = self.read(addr, len).await?;
+            if let Some(i) = actual.iter().zip(expected).position(|(a, e)| a != e) {
+                return Err(Error::Usb(format!(
+                    "verify failed at offset {:#x}: wrote {:#04x}, read {:#04x}",
+                    start + i,
+                    expected[i],
+                    actual[i]
+                )));
+            }
+            progress(RestorePhase::Verifying, addr - FLASH_BASE + len, total);
+        }
+        Ok(())
+    }
+
+    /// Leaves BOOTSEL and starts the flashed firmware after `delay_ms`.
+    pub async fn reboot(&mut self, delay_ms: u32) -> Result<()> {
+        self.command(&Command::reboot(delay_ms)).await.map(|_| ())
     }
 }
