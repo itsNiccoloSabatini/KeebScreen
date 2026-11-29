@@ -164,3 +164,45 @@ fn unavailable(ui: &mut Ui, title: &str, why: &str) {
         ui.hyperlink_to("Roadmap (docs/roadmap.md)", ROADMAP_URL);
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use egui::{FontFamily, FontId};
+
+    /// Every non-ASCII character in the GUI sources must have a glyph in
+    /// egui's bundled fonts, or it renders as an empty box.
+    #[test]
+    fn all_ui_glyphs_are_covered() {
+        const SOURCES: &[&str] = &[
+            include_str!("app.rs"),
+            include_str!("devices.rs"),
+            include_str!("explorer.rs"),
+            include_str!("image_panel.rs"),
+            include_str!("main.rs"),
+            include_str!("platform.rs"),
+            include_str!("widgets.rs"),
+        ];
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        let missing: Vec<char> = ctx.fonts_mut(|fonts| {
+            let mut chars: Vec<char> = SOURCES
+                .iter()
+                .flat_map(|s| s.chars())
+                .filter(|c| !c.is_ascii())
+                .collect();
+            chars.sort_unstable();
+            chars.dedup();
+            chars
+                .into_iter()
+                .filter(|&c| {
+                    let proportional = FontId::new(14.0, FontFamily::Proportional);
+                    let monospace = FontId::new(14.0, FontFamily::Monospace);
+                    !fonts.has_glyph(&proportional, c) || !fonts.has_glyph(&monospace, c)
+                })
+                .collect()
+        });
+        assert!(missing.is_empty(), "no glyph for {missing:?}");
+    }
+}
