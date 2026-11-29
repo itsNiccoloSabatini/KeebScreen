@@ -13,9 +13,13 @@
 mod app;
 mod bootsel;
 mod devices;
+mod display_link;
+mod display_panel;
 mod explorer;
 mod image_panel;
 mod platform;
+#[cfg(target_arch = "wasm32")]
+mod webhid;
 mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]

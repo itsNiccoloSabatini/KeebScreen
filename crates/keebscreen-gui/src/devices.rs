@@ -9,6 +9,7 @@ use keebscreen_core::device::{Capabilities, DisplayStatus};
 use keebscreen_core::transport::HidInterfaceInfo;
 
 use crate::bootsel::BootselPanel;
+use crate::display_link::{DeviceHandle, Target};
 use crate::platform::{Inbox, LoadedFile};
 use crate::widgets::{Tone, badge};
 
@@ -19,6 +20,9 @@ const PROBE_TIMEOUT_MS: u64 = 300;
 pub struct DeviceEntry {
     pub info: HidInterfaceInfo,
     pub caps: Result<Capabilities, String>,
+    /// The WebHID device, to talk to it again later.
+    #[cfg(target_arch = "wasm32")]
+    pub device: web_sys::HidDevice,
 }
 
 type ScanResult = Result<Vec<DeviceEntry>, String>;
@@ -31,6 +35,8 @@ pub struct DevicesPanel {
     scanned: bool,
     error: Option<String>,
     bootsel: BootselPanel,
+    /// A scan finished since the last [`DevicesPanel::take_scan_update`].
+    updated: bool,
 }
 
 impl DevicesPanel {
@@ -39,10 +45,33 @@ impl DevicesPanel {
         self.bootsel.take_explorer_file()
     }
 
+    /// Whether a scan finished since the last call.
+    pub fn take_scan_update(&mut self) -> bool {
+        std::mem::take(&mut self.updated)
+    }
+
+    /// The first keyboard whose display module answered.
+    pub fn display_target(&self) -> Option<Target> {
+        self.entries.iter().find_map(|e| {
+            let Ok(caps) = &e.caps else { return None };
+            let DisplayStatus::Installed(info) = &caps.display else {
+                return None;
+            };
+            Some(Target {
+                name: e.info.product.clone().unwrap_or_else(|| {
+                    format!("{:04x}:{:04x}", e.info.vendor_id, e.info.product_id)
+                }),
+                handle: handle(e),
+                info: info.clone(),
+            })
+        })
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) {
         if let Some(result) = self.inbox.take() {
             self.busy = false;
             self.scanned = true;
+            self.updated = true;
             match result {
                 Ok(entries) => {
                     self.entries = entries;
@@ -108,6 +137,16 @@ impl DevicesPanel {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn handle(entry: &DeviceEntry) -> DeviceHandle {
+    entry.info.clone()
+}
+
+#[cfg(target_arch = "wasm32")]
+fn handle(entry: &DeviceEntry) -> DeviceHandle {
+    entry.device.clone()
+}
+
 fn device_card(ui: &mut Ui, entry: &DeviceEntry) {
     let info = &entry.info;
     egui::Frame::group(ui.style()).show(ui, |ui| {
@@ -149,14 +188,23 @@ fn capability_badges(ui: &mut Ui, caps: &Capabilities) {
             None => badge(ui, "Vial: no", Tone::Neutral),
         };
         match &caps.display {
-            DisplayStatus::Installed(d) => badge(
-                ui,
-                &format!(
-                    "KeebScreen v{}.{} · {}×{}",
-                    d.proto_major, d.proto_minor, d.width, d.height
-                ),
-                Tone::Good,
-            ),
+            DisplayStatus::Installed(d) => {
+                let (maj, min, patch) = d.module_version;
+                let tone = if d.check_supported().is_ok() {
+                    Tone::Good
+                } else {
+                    Tone::Warn
+                };
+                badge(
+                    ui,
+                    &format!("KeebScreen v{maj}.{min}.{patch} · {}×{}", d.width, d.height),
+                    tone,
+                )
+                .on_hover_text(match d.check_supported() {
+                    Ok(()) => format!("Display protocol {}.{}", d.proto_major, d.proto_minor),
+                    Err(e) => e.to_string(),
+                })
+            }
             DisplayStatus::NotInstalled => badge(ui, "KeebScreen: not installed", Tone::Warn),
             DisplayStatus::Error(code) => {
                 badge(ui, &format!("KeebScreen: error 0x{code:02X}"), Tone::Warn)
@@ -217,25 +265,14 @@ mod backend {
 
 #[cfg(target_arch = "wasm32")]
 mod backend {
-    use std::cell::RefCell;
-    use std::collections::VecDeque;
-    use std::rc::Rc;
-
     use keebscreen_core::device::{Capabilities, probe_requests};
     use keebscreen_core::display::DEFAULT_CHANNEL;
-    use keebscreen_core::transport::{
-        HidInterfaceInfo, RAW_HID_USAGE, RAW_HID_USAGE_PAGE, REPORT_SIZE, Report,
-    };
-    use wasm_bindgen::JsCast as _;
-    use wasm_bindgen::prelude::Closure;
-    use web_sys::{HidDevice, HidDeviceFilter, HidDeviceRequestOptions, HidInputReportEvent};
+    use keebscreen_core::transport::{HidInterfaceInfo, RAW_HID_USAGE, RAW_HID_USAGE_PAGE};
+    use web_sys::{HidDevice, HidDeviceFilter, HidDeviceRequestOptions};
 
     use super::{DeviceEntry, PROBE_TIMEOUT_MS, ScanResult};
     use crate::platform::{Inbox, spawn};
-
-    fn js_err(e: &wasm_bindgen::JsValue) -> String {
-        e.as_string().unwrap_or_else(|| format!("{e:?}"))
-    }
+    use crate::webhid::{Session, js_err};
 
     /// Asks the browser for raw HID devices (WebHID chooser), then probes them.
     pub fn scan(ctx: &egui::Context, inbox: &Inbox<ScanResult>) {
@@ -277,73 +314,24 @@ mod backend {
             serial_number: None,
         };
         let caps = probe_caps(&device).await;
-        DeviceEntry { info, caps }
+        DeviceEntry { info, caps, device }
     }
 
     async fn probe_caps(device: &HidDevice) -> Result<Capabilities, String> {
-        if !device.opened() {
-            device.open().await.map_err(|e| js_err(&e))?;
-        }
-        let queue: Rc<RefCell<VecDeque<Report>>> = Rc::default();
-        let sink = Rc::clone(&queue);
-        let on_report =
-            Closure::<dyn FnMut(HidInputReportEvent)>::new(move |ev: HidInputReportEvent| {
-                let data = ev.data();
-                let mut report = [0u8; REPORT_SIZE];
-                let len = data.byte_length().min(REPORT_SIZE);
-                for (i, b) in report.iter_mut().enumerate().take(len) {
-                    *b = data.get_uint8(i);
-                }
-                sink.borrow_mut().push_back(report);
-            });
-        device.set_oninputreport(Some(on_report.as_ref().unchecked_ref()));
-
+        let session = Session::open(device).await?;
         let mut caps = Capabilities::default();
         let mut result = Ok(());
         for req in probe_requests(DEFAULT_CHANNEL, 1) {
-            let mut data = req.report;
-            let sent = match device.send_report_with_u8_slice(0, &mut data) {
-                Ok(promise) => promise.await.map(|_| ()),
-                Err(e) => Err(e),
-            };
-            if let Err(e) = sent {
-                result = Err(js_err(&e));
+            if let Err(e) = session.send(&req.report).await {
+                result = Err(e);
                 break;
             }
-            let answer = wait_for(&queue, |r| req.matches(r)).await;
+            let answer = session
+                .wait_for(PROBE_TIMEOUT_MS as f64, |r| req.matches(r))
+                .await;
             caps.record(req.kind, answer.as_ref());
         }
-        device.set_oninputreport(None);
-        drop(on_report);
-        let _ = device.close().await;
+        session.close().await;
         result.map(|()| caps)
-    }
-
-    /// Waits up to `PROBE_TIMEOUT_MS` for a queued report accepted by `matches`.
-    async fn wait_for(
-        queue: &Rc<RefCell<VecDeque<Report>>>,
-        matches: impl Fn(&Report) -> bool,
-    ) -> Option<Report> {
-        let deadline = js_sys::Date::now() + PROBE_TIMEOUT_MS as f64;
-        loop {
-            while let Some(r) = queue.borrow_mut().pop_front() {
-                if matches(&r) {
-                    return Some(r);
-                }
-            }
-            if js_sys::Date::now() >= deadline {
-                return None;
-            }
-            sleep_ms(10).await;
-        }
-    }
-
-    async fn sleep_ms(ms: i32) {
-        let promise = js_sys::Promise::new(&mut |resolve, _reject| {
-            if let Some(w) = web_sys::window() {
-                let _ = w.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, ms);
-            }
-        });
-        let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
     }
 }

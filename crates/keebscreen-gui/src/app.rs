@@ -5,6 +5,7 @@
 use egui::{RichText, Ui};
 
 use crate::devices::DevicesPanel;
+use crate::display_link::DisplayLink;
 use crate::explorer::ExplorerPanel;
 use crate::image_panel::{IMAGE_EXTENSIONS, ImagePanel};
 use crate::platform;
@@ -40,9 +41,14 @@ impl Section {
         }
     }
 
-    /// Sections that need something not available yet.
-    fn available(self) -> bool {
-        !matches!(self, Self::Display | Self::Keymap)
+    /// Sections that need something not available (yet): Display needs a
+    /// keyboard with the KeebScreen module, Keymap is phase 2.
+    fn available(self, link: &DisplayLink) -> bool {
+        match self {
+            Self::Display => link.target().is_some(),
+            Self::Keymap => false,
+            _ => true,
+        }
     }
 }
 
@@ -51,6 +57,7 @@ pub struct KeebScreenApp {
     devices: DevicesPanel,
     image: ImagePanel,
     explorer: ExplorerPanel,
+    display: DisplayLink,
 }
 
 impl KeebScreenApp {
@@ -60,6 +67,7 @@ impl KeebScreenApp {
             devices: DevicesPanel::default(),
             image: ImagePanel::default(),
             explorer: ExplorerPanel::default(),
+            display: DisplayLink::default(),
         }
     }
 
@@ -99,7 +107,7 @@ impl KeebScreenApp {
         );
         ui.add_space(12.0);
         for section in Section::ALL {
-            let text = if section.available() {
+            let text = if section.available(&self.display) {
                 RichText::new(section.label())
             } else {
                 RichText::new(section.label()).weak()
@@ -126,6 +134,7 @@ impl KeebScreenApp {
 impl eframe::App for KeebScreenApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.handle_drops(ui);
+        self.display.poll();
 
         egui::Panel::left("sidebar")
             .resizable(false)
@@ -134,14 +143,18 @@ impl eframe::App for KeebScreenApp {
 
         egui::CentralPanel::default_margins().show(ui, |ui| match self.section {
             Section::Devices => self.devices.ui(ui),
-            Section::Image => self.image.ui(ui),
+            Section::Image => self.image.ui(ui, &mut self.display),
             Section::Explorer => self.explorer.ui(ui),
+            Section::Display if self.display.target().is_some() => {
+                crate::display_panel::ui(ui, &mut self.display, &mut self.image);
+            }
             Section::Display => unavailable(
                 ui,
                 "Display",
                 concat!(
-                    "Uploading images and animations needs the KeebScreen firmware module on ",
-                    "the keyboard. No connected device reports it yet (see the Devices section).",
+                    "Showing images on the keyboard needs the KeebScreen firmware module. ",
+                    "No connected device reports it yet: plug the keyboard in and refresh ",
+                    "(or connect, in the browser) in the Devices section.",
                 ),
             ),
             Section::Keymap => unavailable(
@@ -151,6 +164,9 @@ impl eframe::App for KeebScreenApp {
             ),
         });
 
+        if self.devices.take_scan_update() {
+            self.display.set_target(self.devices.display_target());
+        }
         if let Some(dump) = self.devices.take_explorer_file() {
             self.explorer.load(dump);
             self.section = Section::Explorer;
@@ -182,10 +198,13 @@ mod tests {
             include_str!("app.rs"),
             include_str!("bootsel.rs"),
             include_str!("devices.rs"),
+            include_str!("display_link.rs"),
+            include_str!("display_panel.rs"),
             include_str!("explorer.rs"),
             include_str!("image_panel.rs"),
             include_str!("main.rs"),
             include_str!("platform.rs"),
+            include_str!("webhid.rs"),
             include_str!("widgets.rs"),
         ];
         let ctx = egui::Context::default();

@@ -11,6 +11,7 @@ use keebscreen_core::{
     ConvertOptions, Dither, Frame, Resize, Rotation, convert_image, encode_ssd1306_pages,
 };
 
+use crate::display_link::DisplayLink;
 use crate::platform::{self, FileInbox, LoadedFile};
 use crate::widgets::{self, OLED_OFF};
 
@@ -67,7 +68,25 @@ impl ImagePanel {
         }
     }
 
-    pub fn ui(&mut self, ui: &mut Ui) {
+    /// The converted frame, if an image is loaded.
+    pub fn frame(&self) -> Option<&Frame> {
+        self.frame.as_ref()
+    }
+
+    /// Texture of [`ImagePanel::frame`].
+    pub fn texture(&self) -> Option<&TextureHandle> {
+        self.texture.as_ref()
+    }
+
+    /// Changes the conversion target, e.g. to the connected display's size.
+    pub fn set_target_size(&mut self, width: u32, height: u32) {
+        self.opts.width = width;
+        self.opts.height = height;
+        self.rotation = Rotation::R0;
+        self.dirty = true;
+    }
+
+    pub fn ui(&mut self, ui: &mut Ui, link: &mut DisplayLink) {
         match self.inbox.take() {
             Some(Ok(file)) => self.load(file),
             Some(Err(e)) => self.status = Some(Err(e)),
@@ -102,12 +121,12 @@ impl ImagePanel {
             .resizable(false)
             .exact_size(260.0)
             .show(ui, |ui| {
-                egui::ScrollArea::vertical().show(ui, |ui| self.options_ui(ui));
+                egui::ScrollArea::vertical().show(ui, |ui| self.options_ui(ui, link));
             });
         egui::CentralPanel::default_margins().show(ui, |ui| self.preview_ui(ui));
     }
 
-    fn options_ui(&mut self, ui: &mut Ui) {
+    fn options_ui(&mut self, ui: &mut Ui, link: &mut DisplayLink) {
         let mut changed = false;
         ui.strong("Target");
         ui.horizontal(|ui| {
@@ -186,6 +205,38 @@ impl ImagePanel {
         ui.add_space(6.0);
         ui.separator();
         self.export_ui(ui);
+        if link.target().is_some() {
+            ui.add_space(6.0);
+            ui.separator();
+            self.display_ui(ui, link);
+        }
+    }
+
+    /// Live preview on the connected keyboard (RAM only).
+    fn display_ui(&mut self, ui: &mut Ui, link: &mut DisplayLink) {
+        let Some(target) = link.target() else { return };
+        let (w, h) = (u32::from(target.info.width), u32::from(target.info.height));
+        ui.strong("Keyboard display");
+        ui.label(RichText::new(format!("{} · {w}×{h}", target.name)).weak());
+        let wrong_size = self
+            .frame
+            .as_ref()
+            .is_some_and(|f| (f.width(), f.height()) != (w, h));
+        if wrong_size && ui.small_button(format!("Use {w}×{h}")).clicked() {
+            self.set_target_size(w, h);
+        }
+        let blocker = link.send_blocker(self.frame.as_ref());
+        let send = ui.add_enabled(blocker.is_none(), egui::Button::new("📤 Send to display"));
+        let send = match &blocker {
+            Some(why) => send.on_disabled_hover_text(why),
+            None => send.on_hover_text("Upload to the keyboard's RAM and show it"),
+        };
+        if send.clicked()
+            && let Some(frame) = &self.frame
+        {
+            link.send(ui.ctx(), frame);
+        }
+        crate::display_panel::link_status(ui, link);
     }
 
     fn export_ui(&mut self, ui: &mut Ui) {
@@ -329,7 +380,8 @@ mod tests {
         assert_eq!(panel.name, "my_logo");
 
         let ctx = egui::Context::default();
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.ui(ui));
+        let mut link = DisplayLink::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.ui(ui, &mut link));
         out.textures_delta.clear();
         let frame = panel.frame.as_ref().unwrap();
         assert_eq!((frame.width(), frame.height()), (128, 32));
@@ -337,7 +389,7 @@ mod tests {
 
         panel.rotation = Rotation::R90;
         panel.dirty = true;
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.ui(ui));
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| panel.ui(ui, &mut link));
         out.textures_delta.clear();
         let frame = panel.frame.as_ref().unwrap();
         assert_eq!((frame.width(), frame.height()), (32, 128));
