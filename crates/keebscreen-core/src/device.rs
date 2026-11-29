@@ -20,6 +20,7 @@ use crate::via::{self, VialKeyboardId};
 pub enum ProbeKind {
     ViaProtocol,
     VialKeyboardId,
+    LayerCount,
     DisplayInfo,
 }
 
@@ -39,6 +40,10 @@ impl ProbeRequest {
             ProbeKind::ViaProtocol => via::is_protocol_version_response(resp),
             // Vial overwrites the whole report, nothing to match on.
             ProbeKind::VialKeyboardId => true,
+            ProbeKind::LayerCount => {
+                resp[0] == via::keymap::via_id::GET_LAYER_COUNT
+                    || resp[0] == via::command::UNHANDLED
+            }
             ProbeKind::DisplayInfo => display::is_get_info_response(
                 resp,
                 self.report[display::offset::CHANNEL],
@@ -59,6 +64,10 @@ pub fn probe_requests(display_channel: u8, seq: u8) -> Vec<ProbeRequest> {
         ProbeRequest {
             kind: ProbeKind::VialKeyboardId,
             report: via::vial_keyboard_id_request(),
+        },
+        ProbeRequest {
+            kind: ProbeKind::LayerCount,
+            report: via::keymap::layer_count_request(),
         },
         ProbeRequest {
             kind: ProbeKind::DisplayInfo,
@@ -89,6 +98,8 @@ pub struct Capabilities {
     /// The USB serial is vial-qmk's `vial:f64c2b3c` (native only; WebHID
     /// doesn't expose serial numbers).
     pub vial_serial: bool,
+    /// Dynamic keymap layers (VIA `get_layer_count`).
+    pub layer_count: Option<u8>,
     pub display: DisplayStatus,
 }
 
@@ -99,6 +110,10 @@ impl Capabilities {
         match kind {
             ProbeKind::ViaProtocol => self.via_protocol = via::parse_protocol_version(resp),
             ProbeKind::VialKeyboardId => self.vial = via::parse_vial_keyboard_id(resp),
+            ProbeKind::LayerCount => {
+                self.layer_count = (resp[0] == via::keymap::via_id::GET_LAYER_COUNT && resp[1] > 0)
+                    .then_some(resp[1]);
+            }
             ProbeKind::DisplayInfo => {
                 self.display = match display::parse_get_info(resp) {
                     InfoResponse::Info(info) => DisplayStatus::Installed(info),
@@ -114,10 +129,11 @@ impl Capabilities {
         self.vial_serial = serial == Some(via::VIAL_SERIAL_MAGIC);
     }
 
-    /// Whether the Keymap section is available.
+    /// Whether the Keymap section can read this keyboard: VIA answers and
+    /// Vial carries the definition (a plain VIA keyboard doesn't).
     #[must_use]
     pub fn has_keymap(&self) -> bool {
-        self.via_protocol.is_some()
+        self.via_protocol.is_some() && self.vial.is_some()
     }
 
     /// Whether the Display section is available.
@@ -173,6 +189,7 @@ mod tests {
             let mut resp = *report;
             match report[0] {
                 0x01 => resp[1..3].copy_from_slice(&[0x00, 0x09]),
+                0x11 => resp[1] = 4,
                 0xFE => {
                     resp = [0; REPORT_SIZE];
                     resp[0] = 6;
@@ -199,6 +216,7 @@ mod tests {
         assert_eq!(caps.via_protocol, Some(9));
         assert_eq!(caps.vial.map(|v| v.protocol), Some(6));
         assert!(caps.vial_serial);
+        assert_eq!(caps.layer_count, Some(4));
         assert_eq!(caps.display, DisplayStatus::NotInstalled);
         assert!(caps.has_keymap());
         assert!(!caps.has_display());

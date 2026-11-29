@@ -58,6 +58,12 @@ pub enum Error {
 
     #[error("unsupported display: {0}")]
     DisplayUnsupported(String),
+
+    #[error("VIA/Vial: {0}")]
+    Via(String),
+
+    #[error("keyboard definition: {0}")]
+    Definition(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

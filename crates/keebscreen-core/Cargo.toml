@@ -19,6 +19,9 @@ picoboot-write = ["picoboot"]
 hidapi = { workspace = true, optional = true }
 nusb = { workspace = true, optional = true }
 image.workspace = true
+lzma-rs.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
 
 [lints]

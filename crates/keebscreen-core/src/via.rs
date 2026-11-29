@@ -2,9 +2,11 @@
 
 //! VIA / Vial protocol over raw HID.
 //!
-//! Only **read-only** requests exist so far: the VIA protocol version and the
-//! Vial keyboard ID, used for capability detection. Builders and parsers are
-//! pure functions; the I/O lives in [`crate::transport`] backends.
+//! Only **read-only** requests exist so far: the VIA protocol version, the
+//! Vial keyboard ID and layer count (capability detection), and the whole
+//! keymap with its definition ([`keymap`], [`definition`], [`keycodes`]).
+//! Builders and parsers are pure functions; the I/O lives in
+//! [`crate::transport`] backends.
 //!
 //! vial-qmk still speaks **VIA protocol 9** (`VIA_PROTOCOL_VERSION 0x0009`
 //! in `quantum/via.h`), while upstream QMK is at 12+. The two differ, e.g.
@@ -12,6 +14,11 @@
 //! negotiated version into account.
 
 use crate::transport::{REPORT_SIZE, Report};
+
+pub mod definition;
+pub mod keycodes;
+mod keycodes_table;
+pub mod keymap;
 
 /// VIA protocol version spoken by vial-qmk.
 pub const VIAL_QMK_VIA_PROTOCOL: u16 = 9;
@@ -123,9 +130,8 @@ pub fn parse_vial_keyboard_id(resp: &Report) -> Option<VialKeyboardId> {
     })
 }
 
-// TODO(phase 2): Vial definition (xz-compressed JSON), layer count, keymap
-//                buffer reads.
-// TODO(phase 2): report the Vial unlock state explicitly.
+// TODO: plain VIA keyboards carry no definition; reading their keymap needs
+//       the user's VIA JSON (`KeymapRead::with_definition`), not wired yet.
 // TODO(phase 3): keycode writes, layer edits.
 // TODO(phase 4): macros, tap dance, combos, key overrides, encoders.
 
