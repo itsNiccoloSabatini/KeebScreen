@@ -1,28 +1,316 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Display section: shown once a keyboard's `keebscreen` module answers.
-//! Live preview over raw HID: send the Image section's frame, or go back to
-//! the keymap's default image. Nothing is written to flash.
+//! "Send" is a preview in the keyboard's RAM; "Save as startup image",
+//! "Use at startup", "Restore default at startup" and "Erase" write its
+//! flash, each on an explicit click (the last two after a confirmation).
 
-use egui::{RichText, Sense, Ui, vec2};
-use keebscreen_core::display::Mode;
+use egui::{Color32, RichText, Sense, Stroke, Ui, vec2};
+use keebscreen_core::display::{Boot, DisplayInfo, Mode};
 
 use crate::display_link::DisplayLink;
 use crate::image_panel::{ImagePanel, status_line};
 use crate::widgets::{self, OLED_OFF, Tone, badge};
 
 const ZOOM: f32 = 4.0;
+const THUMB_ZOOM: f32 = 1.0;
 
-pub fn ui(ui: &mut Ui, link: &mut DisplayLink, image: &mut ImagePanel) {
-    ui.heading("Display");
-    let Some(target) = link.target().cloned() else {
-        ui.label("No connected keyboard reports the KeebScreen firmware module.");
-        return;
-    };
-    let info = &target.info;
+/// A flash write waiting for the user's confirmation.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Confirm {
+    RestoreDefault,
+    Erase,
+}
+
+/// UI state of the section.
+#[derive(Default)]
+pub struct DisplayPanel {
+    /// Slot that Send/Save use.
+    slot: u8,
+    confirm: Option<Confirm>,
+}
+
+impl DisplayPanel {
+    pub fn ui(&mut self, ui: &mut Ui, link: &mut DisplayLink, image: &mut ImagePanel) {
+        ui.heading("Display");
+        let Some(target) = link.target().cloned() else {
+            ui.label("No connected keyboard reports the KeebScreen firmware module.");
+            return;
+        };
+        let info = &target.info;
+        header(ui, &target.name, info);
+        if let Err(e) = info.check_supported() {
+            widgets::notice(ui, &format!("This display can't be driven: {e}"));
+            return;
+        }
+        if self.slot >= info.slot_count {
+            self.slot = 0;
+        }
+        ui.add_space(8.0);
+        preview(ui, info, image);
+        ui.add_space(8.0);
+        self.actions(ui, link, image, info);
+        link_status(ui, link);
+
+        if info.has_persistent_storage() {
+            ui.add_space(12.0);
+            ui.separator();
+            self.slots_ui(ui, link, info);
+        }
+        self.confirm_dialog(ui, link);
+    }
+
+    fn actions(
+        &mut self,
+        ui: &mut Ui,
+        link: &mut DisplayLink,
+        image: &ImagePanel,
+        info: &DisplayInfo,
+    ) {
+        if info.slot_count > 1 {
+            ui.horizontal(|ui| {
+                ui.label("Slot");
+                egui::ComboBox::from_id_salt("display_slot")
+                    .selected_text(slot_label(info, self.slot))
+                    .show_ui(ui, |ui| {
+                        for s in 0..info.slot_count {
+                            ui.selectable_value(&mut self.slot, s, slot_label(info, s));
+                        }
+                    });
+            });
+        }
+        ui.horizontal_wrapped(|ui| {
+            let blocker = link.send_blocker(image.frame());
+            let send = ui.add_enabled(blocker.is_none(), egui::Button::new("📤 Send"));
+            let send = match &blocker {
+                Some(why) => send.on_disabled_hover_text(why),
+                None => send.on_hover_text(concat!(
+                    "Preview: show it now, in the keyboard's RAM only. ",
+                    "Gone after a reset or a power-off; the flash is not touched.",
+                )),
+            };
+            if send.clicked()
+                && let Some(frame) = image.frame()
+            {
+                link.send(ui.ctx(), frame, self.slot);
+            }
+
+            let blocker = link.save_blocker(image.frame());
+            let save = ui.add_enabled(
+                blocker.is_none(),
+                egui::Button::new("💾 Save as startup image"),
+            );
+            let save = match &blocker {
+                Some(why) => save.on_disabled_hover_text(why),
+                None => save.on_hover_text(format!(
+                    concat!(
+                        "Store it in slot {} of the keyboard's flash and show it at every ",
+                        "power-up. Writes the flash (the keyboard pauses for a moment).",
+                    ),
+                    self.slot
+                )),
+            };
+            if save.clicked()
+                && let Some(frame) = image.frame()
+            {
+                link.save(ui.ctx(), frame, self.slot, true);
+            }
+
+            if ui
+                .add_enabled(!link.is_busy(), egui::Button::new("↺ Reset to default"))
+                .on_hover_text("Show the keymap's own image now (RAM only, nothing is saved)")
+                .clicked()
+            {
+                link.reset(ui.ctx());
+            }
+        });
+        ui.label(
+            RichText::new(if info.has_persistent_storage() {
+                "Send is only a preview. Save keeps the image across power cycles."
+            } else {
+                "This firmware keeps images in RAM only: they are gone after a power cycle."
+            })
+            .weak(),
+        );
+    }
+
+    fn slots_ui(&mut self, ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo) {
+        let (used, total) = info.storage_usage();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Saved images");
+            ui.label(
+                RichText::new(format!(
+                    "{} of {} slots · {used} / {total} bytes",
+                    info.stored_slots.count_ones(),
+                    info.slot_count
+                ))
+                .weak(),
+            );
+            if link.reading_thumbnails() {
+                ui.spinner();
+            }
+        });
+        ui.label(RichText::new(format!("At power-up: {}", boot_label(info.boot()))).weak());
+        ui.add_space(4.0);
+
+        let boot = info.boot();
+        let busy = link.is_busy();
+        ui.horizontal_wrapped(|ui| {
+            for s in 0..info.slot_count {
+                self.slot_card(ui, link, info, s);
+            }
+        });
+        ui.add_space(6.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add_enabled(
+                    !busy && boot != Boot::Default,
+                    egui::Button::new("↺ Restore default at startup"),
+                )
+                .on_hover_text(
+                    "Show the keymap's own image at power-up again; saved images are kept",
+                )
+                .clicked()
+            {
+                self.confirm = Some(Confirm::RestoreDefault);
+            }
+            if ui
+                .add_enabled(
+                    !busy && (info.stored_slots != 0 || boot != Boot::Default),
+                    egui::Button::new("🗑 Erase saved images"),
+                )
+                .on_hover_text("Erase every saved image from the keyboard's flash")
+                .clicked()
+            {
+                self.confirm = Some(Confirm::Erase);
+            }
+        });
+    }
+
+    /// One slot: thumbnail read from the keyboard, startup badge, actions.
+    fn slot_card(&mut self, ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, s: u8) {
+        let boot = info.boot();
+        let busy = link.is_busy();
+        let selected = s == self.slot;
+        let stored = info.is_stored(s);
+        let is_boot = boot == Boot::Slot(s);
+        let stroke = if is_boot {
+            Stroke::new(2.0, ui.visuals().selection.bg_fill)
+        } else if selected {
+            Stroke::new(1.0, ui.visuals().widgets.active.fg_stroke.color)
+        } else {
+            Stroke::new(1.0, ui.visuals().widgets.noninteractive.bg_stroke.color)
+        };
+        egui::Frame::group(ui.style())
+            .stroke(stroke)
+            .inner_margin(6.0)
+            .show(ui, |ui| {
+                ui.vertical(|ui| {
+                    let size = vec2(
+                        f32::from(info.width) * THUMB_ZOOM,
+                        f32::from(info.height) * THUMB_ZOOM,
+                    );
+                    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+                    ui.painter().rect_filled(rect, 2.0, OLED_OFF);
+                    if let Some(thumb) = link.thumbnails.get_mut(&s) {
+                        let tex = thumb.texture.get_or_insert_with(|| {
+                            widgets::frame_texture(ui.ctx(), &format!("slot_{s}"), &thumb.frame)
+                        });
+                        ui.painter()
+                            .image(tex.id(), rect, widgets::full_uv(), Color32::WHITE);
+                    } else {
+                        ui.painter().text(
+                            rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            if stored { "…" } else { "empty" },
+                            egui::FontId::proportional(11.0),
+                            Color32::from_gray(120),
+                        );
+                    }
+                    if resp
+                        .on_hover_text("Use this slot for Send / Save")
+                        .clicked()
+                    {
+                        self.slot = s;
+                    }
+                    ui.horizontal(|ui| {
+                        ui.label(RichText::new(format!("Slot {s}")).small().strong());
+                        if is_boot {
+                            badge(ui, "startup", Tone::Good);
+                        }
+                    });
+                    if stored && !is_boot {
+                        ui.horizontal(|ui| {
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Show").small())
+                                .on_hover_text("Show it now (RAM only)")
+                                .clicked()
+                            {
+                                link.show(ui.ctx(), s);
+                            }
+                            if ui
+                                .add_enabled(!busy, egui::Button::new("Use at startup").small())
+                                .on_hover_text(
+                                    "Show this image at every power-up (writes the flash)",
+                                )
+                                .clicked()
+                            {
+                                link.set_boot(ui.ctx(), Boot::Slot(s));
+                            }
+                        });
+                    }
+                });
+            });
+    }
+
+    fn confirm_dialog(&mut self, ui: &mut Ui, link: &mut DisplayLink) {
+        let Some(what) = self.confirm else { return };
+        let (title, text, ok) = match what {
+            Confirm::RestoreDefault => (
+                "Restore default at startup?",
+                concat!(
+                    "The keyboard will show its own default image at power-up. ",
+                    "Saved images stay in their slots. This writes the keyboard's flash.",
+                ),
+                "Restore default",
+            ),
+            Confirm::Erase => (
+                "Erase saved images?",
+                concat!(
+                    "Every saved image is erased from the keyboard's flash and the keyboard ",
+                    "will show its default image at power-up. This can't be undone.",
+                ),
+                "Erase",
+            ),
+        };
+        let modal = egui::Modal::new(egui::Id::unique("display_confirm")).show(ui.ctx(), |ui| {
+            ui.set_max_width(360.0);
+            ui.heading(title);
+            ui.label(text);
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                if ui.button(ok).clicked() {
+                    match what {
+                        Confirm::RestoreDefault => link.set_boot(ui.ctx(), Boot::Default),
+                        Confirm::Erase => link.erase(ui.ctx()),
+                    }
+                    self.confirm = None;
+                }
+                if ui.button("Cancel").clicked() {
+                    self.confirm = None;
+                }
+            });
+        });
+        if modal.should_close() {
+            self.confirm = None;
+        }
+    }
+}
+
+fn header(ui: &mut Ui, name: &str, info: &DisplayInfo) {
     let (maj, min, patch) = info.module_version;
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new(&target.name).strong().size(16.0));
+        ui.label(RichText::new(name).strong().size(16.0));
         badge(ui, &format!("KeebScreen v{maj}.{min}.{patch}"), Tone::Good);
         badge(
             ui,
@@ -30,25 +318,23 @@ pub fn ui(ui: &mut Ui, link: &mut DisplayLink, image: &mut ImagePanel) {
             Tone::Neutral,
         );
         if info.has_persistent_storage() {
-            badge(ui, "persistent storage", Tone::Neutral);
+            badge(ui, "flash storage", Tone::Neutral)
+                .on_hover_text("Saved images survive power cycles");
         } else {
             badge(ui, "RAM only", Tone::Neutral)
                 .on_hover_text("Frames are lost when the keyboard restarts");
         }
-        let mode = match info.mode {
-            m if m == Mode::Firmware as u8 => "showing: default image".to_owned(),
-            m if m == Mode::Off as u8 => "showing: nothing".to_owned(),
-            m if m == Mode::Slot as u8 => "showing: sent frame".to_owned(),
-            m => format!("mode 0x{m:02X}"),
+        let mode = match Mode::from_u8(info.mode) {
+            Some(Mode::Firmware) => "showing: default image".to_owned(),
+            Some(Mode::Off) => "showing: nothing".to_owned(),
+            Some(Mode::Slot) => format!("showing: slot {}", info.active_slot),
+            None => format!("mode 0x{:02X}", info.mode),
         };
         ui.label(RichText::new(mode).weak());
     });
-    if let Err(e) = info.check_supported() {
-        widgets::notice(ui, &format!("This display can't be driven: {e}"));
-        return;
-    }
-    ui.add_space(8.0);
+}
 
+fn preview(ui: &mut Ui, info: &DisplayInfo, image: &mut ImagePanel) {
     ui.strong("Preview");
     let (w, h) = (u32::from(info.width), u32::from(info.height));
     match (image.frame(), image.texture()) {
@@ -64,7 +350,7 @@ pub fn ui(ui: &mut Ui, link: &mut DisplayLink, image: &mut ImagePanel) {
                         texture.id(),
                         rect,
                         widgets::full_uv(),
-                        egui::Color32::WHITE,
+                        Color32::WHITE,
                     );
                 });
             ui.label(RichText::new("The frame from the Image section.").weak());
@@ -83,29 +369,24 @@ pub fn ui(ui: &mut Ui, link: &mut DisplayLink, image: &mut ImagePanel) {
             ui.label("Open an image in the Image section to preview it here.");
         }
     }
-    ui.add_space(8.0);
+}
 
-    ui.horizontal(|ui| {
-        let blocker = link.send_blocker(image.frame());
-        let send = ui.add_enabled(blocker.is_none(), egui::Button::new("📤 Send to display"));
-        let send = match &blocker {
-            Some(why) => send.on_disabled_hover_text(why),
-            None => send.on_hover_text("Upload to the keyboard's RAM and show it"),
-        };
-        if send.clicked()
-            && let Some(frame) = image.frame()
-        {
-            link.send(ui.ctx(), frame);
-        }
-        if ui
-            .add_enabled(!link.is_busy(), egui::Button::new("↺ Reset to default"))
-            .on_hover_text("Show the keymap's own image again")
-            .clicked()
-        {
-            link.reset(ui.ctx());
-        }
-    });
-    link_status(ui, link);
+fn slot_label(info: &DisplayInfo, s: u8) -> String {
+    let mut label = format!("Slot {s}");
+    if info.boot() == Boot::Slot(s) {
+        label.push_str(" (startup)");
+    } else if info.is_stored(s) {
+        label.push_str(" (saved)");
+    }
+    label
+}
+
+fn boot_label(boot: Boot) -> String {
+    match boot {
+        Boot::Default => "the keymap's default image".into(),
+        Boot::Off => "blank".into(),
+        Boot::Slot(s) => format!("slot {s}"),
+    }
 }
 
 /// Progress bar while a job runs, then its outcome.
@@ -117,5 +398,86 @@ pub fn link_status(ui: &mut Ui, link: &DisplayLink) {
     }
     if let Some(status) = &link.status {
         status_line(ui, status);
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod tests {
+    use keebscreen_core::Frame;
+    use keebscreen_core::display::{DisplayInfo, capability};
+    use keebscreen_core::transport::HidInterfaceInfo;
+
+    use super::*;
+    use crate::display_link::{Target, Thumbnail};
+
+    fn info(capabilities: u16) -> DisplayInfo {
+        DisplayInfo {
+            proto_major: 0,
+            proto_minor: 2,
+            width: 128,
+            height: 32,
+            rotation: 0,
+            pixel_format: 1,
+            slot_count: 8,
+            slot_size: 512,
+            max_chunk: 20,
+            capabilities,
+            module_version: (0, 2, 0),
+            mode: Mode::Slot as u8,
+            active_slot: 2,
+            boot_mode: Mode::Slot as u8,
+            boot_slot: 2,
+            stored_slots: 0b101,
+            last_write_ms: 48,
+        }
+    }
+
+    fn target(info: DisplayInfo) -> Target {
+        Target {
+            name: "Test pad".into(),
+            handle: HidInterfaceInfo {
+                path: "test".into(),
+                vendor_id: 0xFEED,
+                product_id: 1,
+                usage_page: 0xFF60,
+                usage: 0x61,
+                manufacturer: None,
+                product: None,
+                serial_number: None,
+            },
+            info,
+        }
+    }
+
+    #[test]
+    fn renders_with_and_without_storage() {
+        let ctx = egui::Context::default();
+        for caps in [capability::PERSISTENT_STORAGE, 0] {
+            let mut link = DisplayLink::default();
+            link.set_target(Some(target(info(caps))));
+            link.thumbnails.insert(
+                2,
+                Thumbnail {
+                    frame: Frame::new(128, 32).unwrap(),
+                    texture: None,
+                },
+            );
+            let mut panel = DisplayPanel {
+                slot: 9, // out of range: reset to 0
+                confirm: Some(Confirm::Erase),
+            };
+            let mut image = ImagePanel::default();
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                panel.ui(ui, &mut link, &mut image);
+            });
+            out.textures_delta.clear();
+            assert_eq!(panel.slot, 0);
+            // Slots 0 and 2 are stored: both queued or read for thumbnails.
+            if caps != 0 {
+                assert!(link.thumbnails.contains_key(&2));
+                assert!(link.thumbnails[&2].texture.is_some());
+                assert!(link.reading_thumbnails());
+            }
+        }
     }
 }

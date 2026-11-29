@@ -14,9 +14,6 @@ use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 use web_sys::{HidDevice, HidInputReportEvent};
 
-/// Wait for each display answer.
-const DISPLAY_TIMEOUT_MS: f64 = 500.0;
-
 pub fn js_err(e: &wasm_bindgen::JsValue) -> String {
     e.as_string().unwrap_or_else(|| format!("{e:?}"))
 }
@@ -96,7 +93,9 @@ impl Session {
     ) -> Result<(), String> {
         while let Some(req) = ex.request().copied() {
             self.send(&req).await?;
-            let answer = self.wait_for(DISPLAY_TIMEOUT_MS, |r| ex.matches(r)).await;
+            // Longer for requests that write the flash.
+            let timeout = f64::from(ex.timeout_ms());
+            let answer = self.wait_for(timeout, |r| ex.matches(r)).await;
             if ex.handle(answer.as_ref()).map_err(|e| e.to_string())? == Step::Retry {
                 sleep_ms(20).await;
             }

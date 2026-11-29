@@ -6,6 +6,7 @@ use egui::{RichText, Ui};
 
 use crate::devices::DevicesPanel;
 use crate::display_link::DisplayLink;
+use crate::display_panel::DisplayPanel;
 use crate::explorer::ExplorerPanel;
 use crate::image_panel::{IMAGE_EXTENSIONS, ImagePanel};
 use crate::platform;
@@ -58,6 +59,7 @@ pub struct KeebScreenApp {
     image: ImagePanel,
     explorer: ExplorerPanel,
     display: DisplayLink,
+    display_panel: DisplayPanel,
 }
 
 impl KeebScreenApp {
@@ -68,6 +70,7 @@ impl KeebScreenApp {
             image: ImagePanel::default(),
             explorer: ExplorerPanel::default(),
             display: DisplayLink::default(),
+            display_panel: DisplayPanel::default(),
         }
     }
 
@@ -134,7 +137,7 @@ impl KeebScreenApp {
 impl eframe::App for KeebScreenApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.handle_drops(ui);
-        self.display.poll();
+        self.display.poll(ui.ctx());
 
         egui::Panel::left("sidebar")
             .resizable(false)
@@ -146,7 +149,8 @@ impl eframe::App for KeebScreenApp {
             Section::Image => self.image.ui(ui, &mut self.display),
             Section::Explorer => self.explorer.ui(ui),
             Section::Display if self.display.target().is_some() => {
-                crate::display_panel::ui(ui, &mut self.display, &mut self.image);
+                self.display_panel
+                    .ui(ui, &mut self.display, &mut self.image);
             }
             Section::Display => unavailable(
                 ui,

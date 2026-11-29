@@ -212,7 +212,8 @@ impl ImagePanel {
         }
     }
 
-    /// Live preview on the connected keyboard (RAM only).
+    /// Live preview on the connected keyboard (RAM only; saving is in the
+    /// Display section).
     fn display_ui(&mut self, ui: &mut Ui, link: &mut DisplayLink) {
         let Some(target) = link.target() else { return };
         let (w, h) = (u32::from(target.info.width), u32::from(target.info.height));
@@ -229,12 +230,15 @@ impl ImagePanel {
         let send = ui.add_enabled(blocker.is_none(), egui::Button::new("📤 Send to display"));
         let send = match &blocker {
             Some(why) => send.on_disabled_hover_text(why),
-            None => send.on_hover_text("Upload to the keyboard's RAM and show it"),
+            None => send.on_hover_text(concat!(
+                "Preview: upload to the keyboard's RAM and show it. ",
+                "To keep it across power cycles, use Save in the Display section.",
+            )),
         };
         if send.clicked()
             && let Some(frame) = &self.frame
         {
-            link.send(ui.ctx(), frame);
+            link.send(ui.ctx(), frame, 0);
         }
         crate::display_panel::link_status(ui, link);
     }

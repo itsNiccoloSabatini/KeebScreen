@@ -203,7 +203,23 @@ fn capability_badges(ui: &mut Ui, caps: &Capabilities) {
                 .on_hover_text(match d.check_supported() {
                     Ok(()) => format!("Display protocol {}.{}", d.proto_major, d.proto_minor),
                     Err(e) => e.to_string(),
-                })
+                });
+                if d.has_persistent_storage() {
+                    let (used, total) = d.storage_usage();
+                    badge(
+                        ui,
+                        &format!(
+                            "saved {}/{} slots · {used}/{total} B",
+                            d.stored_slots.count_ones(),
+                            d.slot_count
+                        ),
+                        Tone::Neutral,
+                    )
+                    .on_hover_text(format!("At power-up: {}", d.boot()))
+                } else {
+                    badge(ui, &format!("{} RAM slot(s)", d.slot_count), Tone::Neutral)
+                        .on_hover_text("No flash storage: images are lost on power-off")
+                }
             }
             DisplayStatus::NotInstalled => badge(ui, "KeebScreen: not installed", Tone::Warn),
             DisplayStatus::Error(code) => {
