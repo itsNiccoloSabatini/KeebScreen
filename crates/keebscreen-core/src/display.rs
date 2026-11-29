@@ -1,14 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! `KeebScreen` display protocol, see `docs/protocol.md` (draft v0.1).
+//! `KeebScreen` display protocol, see `docs/protocol.md` (draft v0.2).
 //!
 //! This module builds and parses reports (pure functions). [`exchange`]
 //! turns them into sans-IO operations with retries, shared by every
 //! backend; [`client`] runs them over a blocking
 //! [`Transport`](crate::transport::Transport).
 //!
-//! Nothing here persists to flash: the `persist` flags of `COMMIT` and
-//! `SET_MODE` are never set (phase 1a, RAM only).
+//! Flash writes only happen through the explicit storage operations
+//! ([`exchange::Exchange::upload`] with `persist`,
+//! [`exchange::Exchange::set_mode`] with `persist`,
+//! [`exchange::Exchange::erase_storage`]); previews stay in RAM.
 
 use std::fmt;
 
@@ -24,7 +26,7 @@ mod fake;
 
 /// Protocol version this host speaks. While the major is 0 (draft) the
 /// minor must match exactly.
-pub const PROTO_VERSION: (u8, u8) = (0, 1);
+pub const PROTO_VERSION: (u8, u8) = (0, 2);
 
 /// Data bytes that fit in one `WRITE_CHUNK` (bytes 12..32).
 pub const CHUNK_DATA_MAX: usize = REPORT_SIZE - 12;
@@ -40,10 +42,30 @@ pub mod capability {
 
 /// `COMMIT` flags.
 pub mod commit_flag {
-    /// Persist to non-volatile storage. Never set by this host yet.
+    /// Also store the slot in flash (needs [`capability::PERSISTENT_STORAGE`]).
     pub const PERSIST: u8 = 1 << 0;
     /// Show the slot right away (`SET_MODE SLOT`).
     pub const SHOW: u8 = 1 << 1;
+}
+
+/// `SET_MODE` flags.
+pub mod set_mode_flag {
+    /// Also store the mode/slot as the startup choice.
+    pub const PERSIST: u8 = 1 << 0;
+}
+
+/// Key `ERASE_STORAGE` must carry (bytes 5..9), so a stray packet can't wipe
+/// the stored images.
+pub const ERASE_KEY: [u8; 4] = *b"ERAS";
+
+/// Where `READ_CHUNK` reads from (byte 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(u8)]
+pub enum Source {
+    /// The slot's RAM copy, what `SLOT` mode shows.
+    Ram = 0x00,
+    /// The copy stored in flash.
+    Storage = 0x01,
 }
 
 /// Default VIA custom-value channel (`'K'`), `KEEBSCREEN_VIA_CHANNEL` in firmware.
@@ -70,6 +92,8 @@ pub enum Command {
     WriteChunk = 0x02,
     Commit = 0x03,
     SetMode = 0x04,
+    ReadChunk = 0x05,
+    EraseStorage = 0x08,
 }
 
 /// Status codes returned by the firmware (byte 3).
@@ -147,6 +171,8 @@ impl Command {
             Self::WriteChunk => "WRITE_CHUNK",
             Self::Commit => "COMMIT",
             Self::SetMode => "SET_MODE",
+            Self::ReadChunk => "READ_CHUNK",
+            Self::EraseStorage => "ERASE_STORAGE",
         }
     }
 
@@ -157,6 +183,8 @@ impl Command {
             0x02 => Self::WriteChunk,
             0x03 => Self::Commit,
             0x04 => Self::SetMode,
+            0x05 => Self::ReadChunk,
+            0x08 => Self::EraseStorage,
             _ => return None,
         })
     }
@@ -164,7 +192,7 @@ impl Command {
     /// VIA command the request travels in: queries use `get_value`.
     fn via_cmd(self) -> u8 {
         match self {
-            Self::GetInfo => command::CUSTOM_GET_VALUE,
+            Self::GetInfo | Self::ReadChunk => command::CUSTOM_GET_VALUE,
             _ => command::CUSTOM_SET_VALUE,
         }
     }
@@ -198,6 +226,65 @@ pub enum Mode {
     Slot = 0x02,
 }
 
+impl Mode {
+    #[must_use]
+    pub fn from_u8(v: u8) -> Option<Self> {
+        Some(match v {
+            0x00 => Self::Firmware,
+            0x01 => Self::Off,
+            0x02 => Self::Slot,
+            _ => return None,
+        })
+    }
+}
+
+/// What the display shows at power-up.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Boot {
+    /// The keymap's default image (logo or placeholder).
+    Default,
+    /// Blank.
+    Off,
+    /// A stored slot.
+    Slot(u8),
+}
+
+impl Boot {
+    fn mode_and_slot(self) -> (Mode, u8) {
+        match self {
+            Self::Default => (Mode::Firmware, 0),
+            Self::Off => (Mode::Off, 0),
+            Self::Slot(n) => (Mode::Slot, n),
+        }
+    }
+}
+
+impl fmt::Display for Boot {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Default => f.write_str("default image"),
+            Self::Off => f.write_str("blank"),
+            Self::Slot(n) => write!(f, "slot {n}"),
+        }
+    }
+}
+
+/// What a storage command did (response bytes 26..29).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct WriteReport {
+    /// `false`: the flash already held exactly this, nothing was written.
+    pub written: bool,
+    /// How long the keyboard was blocked by the flash write(s).
+    pub ms: u32,
+}
+
+impl WriteReport {
+    fn add(&mut self, other: Self) {
+        self.written |= other.written;
+        self.ms += other.ms;
+    }
+}
+
 /// `GET_INFO` response payload.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DisplayInfo {
@@ -215,6 +302,13 @@ pub struct DisplayInfo {
     pub module_version: (u8, u8, u8),
     pub mode: u8,
     pub active_slot: u8,
+    /// Startup mode (`Mode` as `u8`) stored in flash; 0 without storage.
+    pub boot_mode: u8,
+    pub boot_slot: u8,
+    /// Bit n: slot n holds a stored frame.
+    pub stored_slots: u16,
+    /// Duration of the last flash write since power-up, 0 if none.
+    pub last_write_ms: u16,
 }
 
 impl DisplayInfo {
@@ -228,6 +322,34 @@ impl DisplayInfo {
     #[must_use]
     pub fn has_persistent_storage(&self) -> bool {
         self.capabilities & capability::PERSISTENT_STORAGE != 0
+    }
+
+    /// The startup choice stored on the device.
+    #[must_use]
+    pub fn boot(&self) -> Boot {
+        match Mode::from_u8(self.boot_mode) {
+            Some(Mode::Off) => Boot::Off,
+            Some(Mode::Slot) => Boot::Slot(self.boot_slot),
+            _ => Boot::Default,
+        }
+    }
+
+    /// Whether `slot` holds a stored frame.
+    #[must_use]
+    pub fn is_stored(&self, slot: u8) -> bool {
+        slot < 16 && self.stored_slots & (1 << slot) != 0
+    }
+
+    /// Bytes of storage in use and in total (0, 0 without storage).
+    #[must_use]
+    pub fn storage_usage(&self) -> (u32, u32) {
+        if !self.has_persistent_storage() {
+            return (0, 0);
+        }
+        (
+            self.stored_slots.count_ones() * self.slot_size,
+            u32::from(self.slot_count) * self.slot_size,
+        )
     }
 
     /// Checks that this host can drive the display: same protocol version
@@ -353,15 +475,83 @@ pub fn commit_request(
     Ok(r)
 }
 
-/// `SET_MODE` request. `frame_ms` only matters for animated slots; the
-/// persist flag is never set (RAM only).
+/// `SET_MODE` request. `frame_ms` only matters for animated slots;
+/// [`set_mode_flag::PERSIST`] in `flags` also stores it as the startup choice.
 #[must_use]
-pub fn set_mode_request(channel: u8, seq: u8, mode: Mode, slot: u8, frame_ms: u16) -> Report {
+pub fn set_mode_request(
+    channel: u8,
+    seq: u8,
+    mode: Mode,
+    slot: u8,
+    frame_ms: u16,
+    flags: u8,
+) -> Report {
     let mut r = request(channel, seq, Command::SetMode);
     r[5] = mode as u8;
     r[6] = slot;
     r[7..9].copy_from_slice(&frame_ms.to_le_bytes());
+    r[9] = flags;
     r
+}
+
+/// `READ_CHUNK` request: `len` (1..=20) bytes at `offset` of `slot`.
+pub fn read_chunk_request(
+    channel: u8,
+    seq: u8,
+    slot: u8,
+    offset: u32,
+    len: u8,
+    source: Source,
+) -> Result<Report> {
+    if len == 0 || usize::from(len) > CHUNK_DATA_MAX {
+        return Err(Error::InvalidOption("chunk must hold 1 to 20 bytes"));
+    }
+    if offset > 0x00FF_FFFF {
+        return Err(Error::InvalidOption("chunk offset does not fit in 24 bits"));
+    }
+    let mut r = request(channel, seq, Command::ReadChunk);
+    r[5] = slot;
+    put_u24(&mut r, 6, offset);
+    r[9] = len;
+    r[10] = source as u8;
+    Ok(r)
+}
+
+/// The data of a successful `READ_CHUNK` response to `req`, if its CRC-16
+/// matches (`None`: corrupted on the way, read it again).
+#[must_use]
+pub fn read_chunk_data<'a>(req: &Report, resp: &'a Report) -> Option<&'a [u8]> {
+    let len = usize::from(req[9]).min(CHUNK_DATA_MAX);
+    let data = &resp[12..12 + len];
+    (u16_le(resp, 10) == checksum::crc16_ccitt_false(data)).then_some(data)
+}
+
+/// `ERASE_STORAGE` request: wipes every stored frame and the startup choice.
+#[must_use]
+pub fn erase_storage_request(channel: u8, seq: u8) -> Report {
+    let mut r = request(channel, seq, Command::EraseStorage);
+    r[5..9].copy_from_slice(&ERASE_KEY);
+    r
+}
+
+/// Whether `req` may write the flash (and so take longer to answer).
+#[must_use]
+pub fn writes_storage(req: &Report) -> bool {
+    match Command::from_u8(req[offset::CMD]) {
+        Some(Command::Commit) => req[13] & commit_flag::PERSIST != 0,
+        Some(Command::SetMode) => req[9] & set_mode_flag::PERSIST != 0,
+        Some(Command::EraseStorage) => true,
+        _ => false,
+    }
+}
+
+/// The write report of a successful response to a [`writes_storage`] request.
+#[must_use]
+pub fn write_report(resp: &Report) -> WriteReport {
+    WriteReport {
+        written: resp[26] != 0,
+        ms: u32::from(u16_le(resp, 27)),
+    }
 }
 
 /// Whether `resp` answers `req`: same command, channel and sequence number,
@@ -412,6 +602,10 @@ pub fn parse_get_info(resp: &Report) -> InfoResponse {
         module_version: (resp[21], resp[22], resp[23]),
         mode: resp[24],
         active_slot: resp[25],
+        boot_mode: resp[26],
+        boot_slot: resp[27],
+        stored_slots: u16_le(resp, 28),
+        last_write_ms: u16_le(resp, 30),
     })
 }
 
@@ -433,22 +627,103 @@ mod tests {
 
     #[test]
     fn parses_the_spec_example() {
-        // docs/protocol.md, "Example".
+        // docs/protocol.md, "Example": module 0.2.0 on khor_mtt.
         let resp = report(&[
-            0x08, 0x4B, 0x01, 0x00, 0x01, 0x00, 0x01, 0x80, 0x00, 0x20, 0x00, 0x00, 0x01, 0x04,
-            0x00, 0x08, 0x00, 0x00, 0x14, 0x03, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
+            0x08, 0x4B, 0x01, 0x00, 0x01, 0x00, 0x02, 0x80, 0x00, 0x20, 0x00, 0x00, 0x01, 0x08,
+            0x00, 0x02, 0x00, 0x00, 0x14, 0x01, 0x00, 0x00, 0x02, 0x00, 0x02, 0x03, 0x02, 0x03,
+            0x09, 0x00, 0x30, 0x00,
         ]);
         assert!(is_get_info_response(&resp, DEFAULT_CHANNEL, 1));
         let InfoResponse::Info(info) = parse_get_info(&resp) else {
             panic!("expected info");
         };
-        assert_eq!((info.proto_major, info.proto_minor), (0, 1));
+        assert_eq!((info.proto_major, info.proto_minor), (0, 2));
         assert_eq!((info.width, info.height), (128, 32));
         assert_eq!(info.pixel_format, 1);
-        assert_eq!((info.slot_count, info.slot_size), (4, 2048));
+        assert_eq!((info.slot_count, info.slot_size), (8, 512));
         assert_eq!(info.max_chunk, 20);
-        assert_eq!(info.capabilities, 3);
-        assert_eq!(info.module_version, (0, 1, 0));
+        assert_eq!(info.capabilities, capability::PERSISTENT_STORAGE);
+        assert_eq!(info.module_version, (0, 2, 0));
+        assert_eq!((info.mode, info.active_slot), (Mode::Slot as u8, 3));
+        assert_eq!(info.boot(), Boot::Slot(3));
+        assert_eq!(info.stored_slots, 0b1001);
+        assert_eq!(info.last_write_ms, 48);
+        info.check_supported().unwrap();
+    }
+
+    #[test]
+    fn parses_storage_fields() {
+        let mut resp = info_128x32_report();
+        resp[19] = 0x01; // persistent storage
+        resp[13] = 8;
+        resp[26] = Mode::Slot as u8;
+        resp[27] = 3;
+        resp[28..30].copy_from_slice(&0b1000_1001u16.to_le_bytes());
+        resp[30..32].copy_from_slice(&47u16.to_le_bytes());
+        let InfoResponse::Info(info) = parse_get_info(&resp) else {
+            panic!("expected info");
+        };
+        assert!(info.has_persistent_storage());
+        assert_eq!(info.boot(), Boot::Slot(3));
+        assert!(info.is_stored(0) && info.is_stored(3) && info.is_stored(7));
+        assert!(!info.is_stored(1) && !info.is_stored(20));
+        assert_eq!(info.storage_usage(), (3 * 512, 8 * 512));
+        assert_eq!(info.last_write_ms, 47);
+    }
+
+    #[test]
+    fn storage_request_layouts() {
+        let r = read_chunk_request(DEFAULT_CHANNEL, 5, 2, 0x0100, 20, Source::Storage).unwrap();
+        assert_eq!(
+            &r[..11],
+            &[0x08, 0x4B, 0x05, 0xFF, 5, 2, 0x00, 0x01, 0x00, 20, 0x01]
+        );
+        assert!(read_chunk_request(DEFAULT_CHANNEL, 5, 0, 0, 21, Source::Ram).is_err());
+        let r = erase_storage_request(DEFAULT_CHANNEL, 6);
+        assert_eq!(
+            &r[..9],
+            &[0x07, 0x4B, 0x08, 0xFF, 6, b'E', b'R', b'A', b'S']
+        );
+        assert!(writes_storage(&r));
+        let r = set_mode_request(DEFAULT_CHANNEL, 7, Mode::Slot, 1, 0, set_mode_flag::PERSIST);
+        assert_eq!(r[9], 1);
+        assert!(writes_storage(&r));
+        assert!(!writes_storage(&set_mode_request(
+            DEFAULT_CHANNEL,
+            7,
+            Mode::Slot,
+            1,
+            0,
+            0
+        )));
+        let r = commit_request(DEFAULT_CHANNEL, 8, 0, 512, 0, commit_flag::PERSIST).unwrap();
+        assert!(writes_storage(&r));
+    }
+
+    #[test]
+    fn read_chunk_response() {
+        let req = read_chunk_request(DEFAULT_CHANNEL, 1, 0, 0, 9, Source::Ram).unwrap();
+        let mut resp = req;
+        resp[offset::STATUS] = 0;
+        resp[10..12].copy_from_slice(&0x29B1u16.to_le_bytes());
+        resp[12..21].copy_from_slice(b"123456789");
+        assert_eq!(read_chunk_data(&req, &resp), Some(&b"123456789"[..]));
+        resp[12] ^= 1;
+        assert_eq!(read_chunk_data(&req, &resp), None);
+    }
+
+    #[test]
+    fn write_report_layout() {
+        let mut resp = [0; REPORT_SIZE];
+        resp[26] = 1;
+        resp[27..29].copy_from_slice(&300u16.to_le_bytes());
+        assert_eq!(
+            write_report(&resp),
+            WriteReport {
+                written: true,
+                ms: 300
+            }
+        );
     }
 
     #[test]
@@ -489,7 +764,7 @@ mod tests {
                 0x07, 0x4B, 0x03, 0xFF, 2, 0, 0x00, 0x02, 0x00, 0x26, 0x39, 0xF4, 0xCB, 0x02
             ]
         );
-        let r = set_mode_request(DEFAULT_CHANNEL, 3, Mode::Slot, 1, 0x0102);
+        let r = set_mode_request(DEFAULT_CHANNEL, 3, Mode::Slot, 1, 0x0102, 0);
         assert_eq!(
             &r[..10],
             &[0x07, 0x4B, 0x04, 0xFF, 3, 0x02, 1, 0x02, 0x01, 0]
@@ -498,7 +773,7 @@ mod tests {
 
     #[test]
     fn response_matching() {
-        let req = set_mode_request(DEFAULT_CHANNEL, 3, Mode::Firmware, 0, 0);
+        let req = set_mode_request(DEFAULT_CHANNEL, 3, Mode::Firmware, 0, 0, 0);
         let mut resp = req;
         resp[offset::STATUS] = 0;
         assert!(is_response(&req, &resp));
@@ -516,11 +791,15 @@ mod tests {
         assert_eq!(StatusCode(0x42).to_string(), "unknown status 0x42");
     }
 
+    fn info_128x32_report() -> Report {
+        report(&[
+            0x08, 0x4B, 0x01, 0x00, 0x01, 0x00, 0x02, 0x80, 0x00, 0x20, 0x00, 0x00, 0x01, 0x01,
+            0x00, 0x02, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00,
+        ])
+    }
+
     fn info_128x32() -> DisplayInfo {
-        let InfoResponse::Info(info) = parse_get_info(&report(&[
-            0x08, 0x4B, 0x01, 0x00, 0x01, 0x00, 0x01, 0x80, 0x00, 0x20, 0x00, 0x00, 0x01, 0x01,
-            0x00, 0x02, 0x00, 0x00, 0x14, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00,
-        ])) else {
+        let InfoResponse::Info(info) = parse_get_info(&info_128x32_report()) else {
             panic!("expected info");
         };
         info
@@ -549,7 +828,7 @@ mod tests {
                 ..base.clone()
             },
             DisplayInfo {
-                proto_minor: 2,
+                proto_minor: 1,
                 ..base.clone()
             },
             DisplayInfo {
