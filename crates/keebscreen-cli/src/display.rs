@@ -22,25 +22,29 @@ pub enum DisplayCommand {
     /// Show what the display module reports (read-only).
     Info(DeviceArgs),
     /// Convert an image to the display's size and show it (a preview in RAM;
-    /// `--save` also stores it in flash as the startup image).
+    /// `--save` also stores it in flash as the base layer image, shown at
+    /// startup).
     Send(SendArgs),
     /// Go back to the keymap's default image (until the next power-up).
     Reset(DeviceArgs),
-    /// Choose what the display shows at power-up: a saved slot, `default`
-    /// (the keymap's image) or `off`. Writes the keyboard's flash.
+    /// Choose the base layer image, also shown at startup: a saved slot,
+    /// `default` (the keymap's image) or `off`. Layer 0, and every layer
+    /// without an image of its own, shows it. Writes the keyboard's flash.
     Boot(BootArgs),
     /// Erase every saved image; the keyboard starts with its default image
     /// again. Writes the keyboard's flash.
     Erase(EraseArgs),
-    /// Show a saved slot while a layer is the highest active one (`none`:
-    /// that layer shows the startup/default image). Writes the keyboard's
-    /// flash; firmware without storage keeps it in RAM until power-off.
+    /// Show a saved slot while a layer (1–15) is the highest active one,
+    /// counting the default layer set with DF(n); `none`: that layer shows
+    /// the base image (layer 0 always does: see `display boot`). Writes the
+    /// keyboard's flash; firmware without storage keeps it in RAM until
+    /// power-off.
     Layer(LayerArgs),
 }
 
 #[derive(Args)]
 pub struct LayerArgs {
-    /// Layer number (0–15).
+    /// Layer number (1–15).
     layer: u8,
     /// A saved slot number, or `none`.
     #[arg(value_parser = parse_layer_slot)]
@@ -84,13 +88,14 @@ pub struct SendArgs {
     /// Swap lit and unlit pixels.
     #[arg(short, long)]
     invert: bool,
-    /// Also store the image in the keyboard's flash and show it at power-up.
+    /// Also store the image in the keyboard's flash as the base layer image
+    /// (shown at startup).
     #[arg(long)]
     save: bool,
     /// Slot to use (0 to slot count − 1, see `display info`).
     #[arg(long, default_value_t = 0)]
     slot: u8,
-    /// With `--save`: store the image but keep the current startup choice.
+    /// With `--save`: store the image but keep the current base image.
     #[arg(long, requires = "save")]
     keep_boot: bool,
     #[command(flatten)]
@@ -144,7 +149,7 @@ pub fn run(cmd: DisplayCommand) -> Result<()> {
             let (iface, mut client, info) = connect(&args.device)?;
             let report = client.set_boot(&info, args.target)?;
             println!(
-                "{}: at power-up: {}{}",
+                "{}: base layer image (also at startup): {}{}",
                 name(&iface),
                 args.target,
                 describe_write(report)
@@ -153,12 +158,17 @@ pub fn run(cmd: DisplayCommand) -> Result<()> {
         }
         DisplayCommand::Erase(args) => erase(&args),
         DisplayCommand::Layer(args) => {
+            if args.layer == 0 {
+                bail!(
+                    "layer 0 always shows the base image: choose it with `keebscreen display boot`"
+                );
+            }
             let (iface, mut client, info) = connect(&args.device)?;
             let persist = info.has_persistent_storage();
             let report = client.set_layer(&info, args.layer, args.slot.0, persist)?;
             let what = match args.slot.0 {
                 Some(s) => format!("slot {s}"),
-                None => "no image of its own (startup/default image)".to_owned(),
+                None => "the base image".to_owned(),
             };
             let saved = if persist {
                 describe_write(report)
@@ -235,7 +245,7 @@ fn send(args: &SendArgs) -> Result<()> {
         let boot = if args.keep_boot {
             ""
         } else {
-            ", startup image"
+            ", base layer image"
         };
         println!("\r{what}, saved{boot}{}", describe_write(report));
     } else {
@@ -330,7 +340,7 @@ fn print_info(iface: &HidInterfaceInfo, info: &DisplayInfo) {
                 stored.join(", ")
             }
         );
-        println!("at startup  {}", info.boot());
+        println!("base image  {} (layer 0, also at startup)", info.boot());
         if info.last_write_ms > 0 {
             println!("last write  {} ms (keyboard busy)", info.last_write_ms);
         }
