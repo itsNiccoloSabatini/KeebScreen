@@ -17,7 +17,8 @@ Board profile for the first KeebScreen reference device. It is linked into
 | MCU            | RP2040 B2, 2 MB flash, purple Pro Micro RP2040                        |
 | USB interfaces | 0 boot keyboard, 1 raw HID (EP IN 0x82 / OUT 0x03, 32 B), 2 shared EP |
 | Display        | 0.91" OLED, 128×32, SSD1306, I2C (GND/VCC/SCL/SDA), Corne-style mount |
-| Keys / diodes  | 12 MX hotswap in 3 rows × 4 columns, 12 diodes, reset button          |
+| Keys / diodes  | 12 MX hotswap in 3 rows × 4 columns, 12 diodes                        |
+| Button         | BOOTSEL: hold it while plugging in USB to enter the bootloader        |
 
 ## Firmware analysis results
 
@@ -168,13 +169,12 @@ with QMK's font. The header is git-ignored: the stock logo is a trademark.
 
 ### Differences from the stock firmware
 
-| Item                | Stock                            | Parity firmware                                                                                     |
-| ------------------- | -------------------------------- | --------------------------------------------------------------------------------------------------- |
-| Reset button        | plain reset                      | **double tap → BOOTSEL** (`RP2040_BOOTLOADER_DOUBLE_TAP_RESET`, 500 ms); adds ~500 ms to every boot |
-| `VIAL_KEYBOARD_UID` | `97 F3 EF 50 43 F2 BC FE`        | new, generated: `A8 17 64 EC 40 E2 CB 70`                                                           |
-| Vial JSON VID/PID   | `0x6F6A` / `0x5344` (mismatched) | `0xFEED` / `0x0001`, same as the USB descriptor                                                     |
-| Vial features       | TODO: not analysed               | vial-qmk defaults (QMK settings, tap dance, combos, key overrides…)                                 |
-| Logo                | built in                         | only if `logo_private.h` exists, otherwise placeholder                                              |
+| Item                | Stock                            | Parity firmware                                                     |
+| ------------------- | -------------------------------- | ------------------------------------------------------------------- |
+| `VIAL_KEYBOARD_UID` | `97 F3 EF 50 43 F2 BC FE`        | new, generated: `A8 17 64 EC 40 E2 CB 70`                           |
+| Vial JSON VID/PID   | `0x6F6A` / `0x5344` (mismatched) | `0xFEED` / `0x0001`, same as the USB descriptor                     |
+| Vial features       | TODO: not analysed               | vial-qmk defaults (QMK settings, tap dance, combos, key overrides…) |
+| Logo                | built in                         | only if `logo_private.h` exists, otherwise placeholder              |
 
 Same as stock: USB `feed:0001` (existing udev rules keep working), USB
 strings "Khor" / "MoreThanChristmas" (the Vial definition keeps the name
@@ -208,7 +208,7 @@ array directly followed by the row array, like the stock image at `0x9988`.
 ```text
 khor_mtt/
 ├─ keyboard.json      # RP2040, matrix pins, COL2ROW, USB feed:0001, LAYOUT 3x4
-├─ config.h           # I2C1 on GP2/GP3, OLED 128x32 @ 0x3C, 4 layers, double-tap reset
+├─ config.h           # I2C1 on GP2/GP3, OLED 128x32 @ 0x3C, 4 layers
 ├─ halconf.h          # HAL_USE_I2C
 ├─ mcuconf.h          # RP_I2C_USE_I2C1
 └─ keymaps/vial/

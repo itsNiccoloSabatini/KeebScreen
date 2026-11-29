@@ -85,8 +85,8 @@ impl BootselPanel {
         self.poll();
         ui.heading("Bootloader (BOOTSEL)");
         ui.label(concat!(
-            "To read a board's firmware, put it in BOOTSEL mode: double-tap reset ",
-            "(KeebScreen firmware) or hold BOOTSEL while plugging it in. ",
+            "To read a board's firmware, put it in BOOTSEL mode: hold the BOOTSEL ",
+            "button while plugging in USB. ",
             "Only read commands are sent; the flash is never written.",
         ));
         ui.add_space(6.0);

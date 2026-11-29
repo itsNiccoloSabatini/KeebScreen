@@ -45,7 +45,7 @@ First development snapshot. Nothing talks to a keyboard yet.
 - **Board `khor_mtt`** (KHOR x MTT Macropad): pinout, display and Vial
   configuration recovered by static analysis, and a parity firmware
   equivalent to the stock one (`just fw`), with the stock logo kept out of
-  git (`just logo`) and double-tap reset to BOOTSEL.
+  git (`just logo`).
 - **Protocol**: draft v0.1 of the KeebScreen raw HID display protocol
   (`docs/protocol.md`) and the project [roadmap](docs/roadmap.md).
 - Dev environment: devenv, `just` recipes (`check`, `fw`, `backup`,

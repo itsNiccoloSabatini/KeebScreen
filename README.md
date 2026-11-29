@@ -88,10 +88,10 @@ the host GPU driver. In the browser, WebHID only works on `localhost` or
 HTTPS, and serial numbers are not exposed, so the Vial serial check is
 native-only.
 
-To read a board's firmware from the app, put it in BOOTSEL mode (double-tap
-reset with the KeebScreen firmware, or hold BOOTSEL while plugging it in),
-press **Refresh** in Devices (in the browser: **Connect BOOTSEL…**, WebUSB)
-and **Dump flash**. On Linux the user needs access to `2e8a:0003`, e.g.
+To read a board's firmware from the app, put it in BOOTSEL mode (usually:
+hold the BOOTSEL button while plugging in USB), press **Refresh** in Devices
+(in the browser: **Connect BOOTSEL…**, WebUSB) and **Dump flash**. On Linux
+the user needs access to `2e8a:0003`, e.g.
 
 ```text
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", TAG+="uaccess"

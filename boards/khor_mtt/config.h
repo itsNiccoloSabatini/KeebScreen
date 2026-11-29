@@ -15,7 +15,6 @@
 // Same as stock: dynamic_keymap_reset() loops over 4 layers.
 #define DYNAMIC_KEYMAP_LAYER_COUNT 4
 
-// Not in the stock firmware (intentional difference): double-tap the reset
-// button to enter the RP2040 BOOTSEL bootloader, no need to open the case.
-#define RP2040_BOOTLOADER_DOUBLE_TAP_RESET
-#define RP2040_BOOTLOADER_DOUBLE_TAP_RESET_TIMEOUT 500U
+// No RP2040_BOOTLOADER_DOUBLE_TAP_RESET: the board's button is wired to
+// BOOTSEL, not to RUN, so a double tap can never reset the MCU. Enter the
+// bootloader by holding the button while plugging in USB.
