@@ -1,8 +1,22 @@
 # KeebScreen raw HID protocol — draft v0.1
 
-> **Status: draft.** Nothing implements this yet. Field layouts may change
-> until protocol version 1.0; after that, the rules in
-> [Versioning](#versioning) apply.
+> **Status: draft, first implementation.** The `keebscreen` firmware module
+> 0.1.0 (`firmware/modules/keebscreen/`) and `keebscreen_core::display`
+> implement it with **RAM-only** storage: one slot holding one frame,
+> capabilities `0`. Field layouts may change until protocol version 1.0;
+> after that, the rules in [Versioning](#versioning) apply.
+
+## Overview
+
+| Host action      | Packets                                                          |
+| ---------------- | ---------------------------------------------------------------- |
+| read the module  | `GET_INFO`                                                       |
+| send a frame     | `WRITE_CHUNK` × n, then `COMMIT` with *show* (and no *persist*)  |
+| show it again    | `SET_MODE SLOT`                                                  |
+| reset to default | `SET_MODE FIRMWARE`: the keymap's own image (logo, placeholder…) |
+| blank            | `SET_MODE OFF`                                                   |
+
+After power-up the module is in mode `FIRMWARE` with every slot empty.
 
 KeebScreen uses QMK's raw HID interface, the same one VIA and Vial use. Its
 messages are framed as VIA **custom value** commands on a dedicated channel,
@@ -64,8 +78,9 @@ read the version before interpreting anything else.
 
 ### `0x02` WRITE_CHUNK (`via_cmd = 0x07`)
 
-Writes data into the **staging buffer** of a slot. The visible slot does not
-change until COMMIT.
+Writes data into the **staging buffer** of a slot (in RAM). The visible slot
+does not change until COMMIT. The module doesn't track which bytes were
+written: COMMIT's CRC-32 covers the whole image.
 
 | Byte   | Field          | Notes                                      |
 | ------ | -------------- | ------------------------------------------ |
@@ -83,7 +98,8 @@ rewriting a chunk is idempotent.
 
 ### `0x03` COMMIT (`via_cmd = 0x07`)
 
-Validates the staging buffer and makes it the slot's content.
+Validates the staging buffer and makes it the slot's content. If that slot is
+already on screen, the new content shows right away.
 
 | Byte  | Field          | Notes                                                                                  |
 | ----- | -------------- | -------------------------------------------------------------------------------------- |
@@ -93,8 +109,11 @@ Validates the staging buffer and makes it the slot's content.
 | 13    | `flags`        | bit 0: persist to non-volatile storage; bit 1: show this slot now (as `SET_MODE SLOT`) |
 
 Errors: `BAD_SLOT`, `BAD_LENGTH`, `CRC_MISMATCH` (whole-image check),
-`UNSUPPORTED` (persist requested but capability bit 0 is clear),
-`STORAGE_ERROR`, `BUSY`.
+`UNSUPPORTED` (persist requested but capability bit 0 is clear, or a flag bit
+the firmware doesn't know), `STORAGE_ERROR`, `BUSY`.
+
+Firmware refuses unknown flag bits instead of ignoring them, so a newer host
+never believes an option it relies on was applied.
 
 ### `0x04` SET_MODE (`via_cmd = 0x07`)
 
@@ -102,10 +121,16 @@ Errors: `BAD_SLOT`, `BAD_LENGTH`, `CRC_MISMATCH` (whole-image check),
 | ---- | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 5    | `mode`           | `0x00` FIRMWARE: hand the display back to the keymap's own `oled_task_user()`. `0x01` OFF: blank. `0x02` SLOT: show `slot`. `0x03`–`0xFF` reserved (e.g. text). |
 | 6    | `slot`           | used by `SLOT`                                                                                                                                                  |
-| 7..8 | `frame_ms` (u16) | `SLOT` with several frames: delay between frames; 0 = show only the first                                                                                       |
+| 7..8 | `frame_ms` (u16) | `SLOT` with several frames: delay between frames; 0 = show only the first. Ignored by firmware without the animations capability.                               |
 | 9    | `flags`          | bit 0: persist this mode across power cycles                                                                                                                    |
 
-Errors: `BAD_SLOT`, `UNSUPPORTED`, `STORAGE_ERROR`.
+Errors: `BAD_SLOT`, `EMPTY_SLOT` (`SLOT` for a slot nothing was committed to
+since power-up), `UNSUPPORTED` (unknown mode, persist without capability bit
+0, unknown flag bit), `STORAGE_ERROR`.
+
+`FIRMWARE` is the **reset**: the module clears the screen once and lets the
+keymap draw its default image again. Committed slots stay in RAM, so `SLOT`
+can show them again without re-uploading.
 
 ### Reserved command IDs
 
@@ -125,6 +150,7 @@ versions. `0x00` and `0x80`–`0xFF` are never assigned.
 | `0x06` | `BUSY`            | storage write in progress, retry later                             |
 | `0x07` | `UNSUPPORTED`     | valid request the firmware can't do (mode, flag, format)           |
 | `0x08` | `STORAGE_ERROR`   | non-volatile write failed                                          |
+| `0x09` | `EMPTY_SLOT`      | `SET_MODE SLOT` for a slot that holds nothing                      |
 | `0xFF` | *pending*         | sent by the host; never returned by working firmware               |
 
 ## Frame data
@@ -135,12 +161,19 @@ A slot holds one or more frames back to back. Each frame is
 next page (the layout of QMK's `oled_write_raw()`). See
 `keebscreen_core::ssd1306`.
 
-`width`/`height` describe that buffer as the module writes it. If the panel is
-mounted rotated, `rotation` tells the host to rotate the image before encoding
-it, so previews match what the user sees.
+`width`/`height` describe that buffer as the module writes it with
+`oled_write_raw()`: QMK's **logical** buffer, after `OLED_ROTATION_*`. QMK's
+driver compensates its rotation itself (180° in the panel's segment/COM
+remap, 90°/270° by rotating blocks in `oled_render()`, checked in
+`drivers/oled/oled_driver.c` at `dd43959a`), so a frame in that layout
+appears upright to the user. For `OLED_ROTATION_90`/`270` the board sets
+`KEEBSCREEN_WIDTH`/`KEEBSCREEN_HEIGHT` to the swapped panel size (untested:
+no such board yet).
 
-> TODO: check how this interacts with QMK's own `OLED_ROTATION_*` setting
-> before freezing the definition of `width`/`height`.
+`rotation` is an *extra* rotation the host would have to apply for panels the
+driver doesn't compensate. The module reports `KEEBSCREEN_ROTATION`, 0 by
+default. TODO: fix the direction of a non-zero `rotation`; until then hosts
+refuse it.
 
 ## Checksums
 
@@ -180,10 +213,18 @@ The built-in value IDs are backlight `0x09`–`0x0A`, rgblight `0x80`–`0x83`,
 rgb_matrix `0x01`–`0x04`, VialRGB `0x40`–`0x44`; `0x4B` is none of them, so
 they leave our packets alone. To use the module on vial-qmk:
 
-- define `VIA_CUSTOM_LIGHTING_ENABLE`;
-- the module implements `raw_hid_receive_kb()`, or, if the keymap already has
-  one, the keymap calls `keebscreen_raw_hid_receive(data, length)` from it
-  (returns `true` if it handled the packet).
+- define `VIA_CUSTOM_LIGHTING_ENABLE` (`keebscreen.mk` adds it);
+- the module implements `raw_hid_receive_kb()`, or, if the keyboard or keymap
+  already has one, define `KEEBSCREEN_CUSTOM_RAW_HID_KB` and call
+  `keebscreen_raw_hid_receive(data, length)` from it (returns `true` if it
+  handled the packet).
+
+With `VIA_CUSTOM_LIGHTING_ENABLE`, via.c no longer answers `id_unhandled`
+itself for `0x07`/`0x08`/`0x09`, and no longer enables its
+`VIA_QMK_BACKLIGHT/RGBLIGHT/RGB_MATRIX` handlers on its own. The module's
+`raw_hid_receive_kb()` answers `id_unhandled` for packets that aren't ours,
+except lighting commands when one of those handlers (or VialRGB) is enabled
+and already answered them.
 
 If the module isn't there, the firmware answers `id_unhandled` (`0xFF` in byte
 0) and the host reports that the module is missing.
@@ -203,9 +244,24 @@ Further rules:
 - The module never calls `raw_hid_send()` itself; VIA sends the response once
   the handler returns.
 
+## Host behaviour
+
+Implemented in `keebscreen_core::display::exchange`, shared by every backend:
+
+- each request gets a new `seq`; a report is an answer only if VIA command
+  (or `id_unhandled`), channel, command and `seq` match;
+- retried up to 5 times: no answer within 500 ms, status still `0xFF`
+  (Vial unlock in progress), `BUSY`, and `CRC_MISMATCH` on `WRITE_CHUNK`;
+- `CRC_MISMATCH` on `COMMIT` and every other error stop the operation;
+- `id_unhandled` in byte 0 means the module is not installed;
+- the host only talks to a module whose `proto_major.proto_minor` it knows
+  (exactly, while the major is 0), with `pixel_format` 1 and `rotation` 0;
+- the persist flags are never set (phase 1a).
+
 ## Example
 
-GET_INFO, `seq = 0x01`, on a hypothetical 128×32 panel with 4 slots of 2 KiB:
+GET_INFO, `seq = 0x01`, on a hypothetical 128×32 panel with 4 slots of 2 KiB
+(module 0.1.0 on `khor_mtt` answers 1 slot of 512 bytes, capabilities 0):
 
 ```text
 host → 08 4B 01 FF 01 00 00 … 00

@@ -15,20 +15,26 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 ## Status
 
 🚧 **Early work in progress** (`0.1.0-alpha.1`). The app can detect
-keyboards, and back up and restore the flash of RP2040 boards; it doesn't
-upload images or change keymaps yet. What exists today:
+keyboards, show images live on the display of a keyboard running the
+`keebscreen` firmware module (in RAM: a reboot restores the default image),
+and back up and restore the flash of RP2040 boards; it doesn't save images
+to the keyboard or change keymaps yet. What exists today:
 
+- the `keebscreen` **firmware module** (phase 1a): live preview over raw
+  HID next to Vial, `keebscreen display info|send|reset`;
 - a desktop and web **GUI** (`keebscreen-gui`): device detection with
-  VIA/Vial/KeebScreen badges, image conversion with a live OLED preview, and
-  a firmware explorer for flash dumps;
+  VIA/Vial/KeebScreen badges, image conversion with a live OLED preview,
+  "Send to display" and a Display section (native and WebHID), and a
+  firmware explorer for flash dumps;
 - firmware-dump analysis (`keebscreen dump render|extract`) to find and recover
   the original bitmap from *your own* firmware backup; the GUI can also read
   the dump itself from an RP2040 in BOOTSEL mode;
 - the core 1-bit frame model, SSD1306 page encoding and image dithering
   (`keebscreen convert`: Floyd–Steinberg, Atkinson or threshold);
 - read-only capability probes (VIA protocol version, Vial keyboard ID,
-  KeebScreen `GET_INFO`) and a draft of the [raw HID protocol](docs/protocol.md);
-- a parity firmware for the reference board, equivalent to the stock one.
+  KeebScreen `GET_INFO`) and the draft [raw HID protocol](docs/protocol.md);
+- a firmware for the reference board equivalent to the stock one, plus the
+  KeebScreen module.
 
 Scope for v1: monochrome 1-bit displays only (SSD1306, SH1106) on QMK/Vial.
 No color LCDs, no ZMK/KMK.
@@ -38,9 +44,9 @@ No color LCDs, no ZMK/KMK.
 KeebScreen has two halves:
 
 1. **Firmware module** `keebscreen` (`firmware/modules/keebscreen/`, C) — a
-   generic QMK/Vial community module you add to any keymap whose board has an
+   generic vial-qmk module you add to any keymap whose board has an
    SSD1306-like OLED. It answers the protocol, stores uploaded frames and
-   draws them.
+   draws them. See its [README](firmware/modules/keebscreen/README.md).
 2. **Host tool** (`crates/`, Rust)
    - `keebscreen-core` — frames, SSD1306 format, dithering, raw HID
      transport, VIA/Vial and display protocols, capability detection;
@@ -53,7 +59,7 @@ protocol and the firmware module stay generic.
 
 ```text
 crates/            Rust host tool (core, CLI, GUI)
-firmware/modules/  QMK community module `keebscreen`
+firmware/modules/  QMK/Vial firmware module `keebscreen`
 firmware/vial-qmk/ upstream vial-qmk, git submodule (untouched)
 boards/<name>/     per-device QMK profiles, symlinked into vial-qmk/keyboards
 docs/              roadmap, protocol specification and notes
@@ -70,13 +76,14 @@ for what is known and what still needs verifying.
 <!-- TODO: replace with real screenshots -->
 > 📷 *Screenshots coming soon: Devices, Image, Firmware explorer.*
 
-| Section           | What it does                                                                                                                               |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed`  |
-| Bootloader        | in Devices: dumps the flash of an RP2040 in BOOTSEL mode into dated backups, opens them in the explorer, restores one with read-back check |
-| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header             |
-| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`                |
-| Display, Keymap   | shown but disabled until the firmware module (Display) and phase 2 of the roadmap (Keymap) exist                                           |
+| Section           | What it does                                                                                                                                                                                     |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed`                                                        |
+| Bootloader        | in Devices: dumps the flash of an RP2040 in BOOTSEL mode into dated backups, opens them in the explorer, restores one with read-back check                                                       |
+| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header; **Send to display** when a keyboard with the module is connected |
+| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`                                                                      |
+| Display           | enabled when a keyboard's `keebscreen` module answers: module info, preview of the Image frame, **Send to display**, **Reset to default**                                                        |
+| Keymap            | shown but disabled until phase 2 of the roadmap                                                                                                                                                  |
 
 ```sh
 just gui                # native app (Linux, Windows, macOS)
@@ -135,6 +142,15 @@ Build the parity firmware for the reference board (details in
 just logo               # optional: stock logo from assets/private/ (git-ignored header)
 just fw                 # -> firmware/vial-qmk/khor_mtt_vial.uf2
 just restore backups/<file>.bin   # prints the commands to restore a full backup
+```
+
+Show an image on a keyboard running the `keebscreen` module (RAM only,
+`reset` or a reboot brings back the default image):
+
+```sh
+keebscreen display info
+keebscreen display send logo.png --dither atkinson
+keebscreen display reset
 ```
 
 Convert an image for a 128×32 display:

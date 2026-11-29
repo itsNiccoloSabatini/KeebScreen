@@ -7,9 +7,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.1.0-alpha.1] — Unreleased
 
-First development snapshot. Nothing talks to a keyboard yet.
+First development snapshot.
 
 ### Added
+
+- **Display, phase 1a — live preview in RAM** (nothing is written to flash):
+  - firmware module `keebscreen` 0.1.0 (`firmware/modules/keebscreen/`) for
+    vial-qmk: `GET_INFO`, `WRITE_CHUNK` (CRC-16), `COMMIT` (CRC-32, show),
+    `SET_MODE` (FIRMWARE = reset to the keymap's default image, OFF, SLOT),
+    one RAM slot; coexists with VIA/Vial on VIA value ID `0x4B`; included in
+    the `khor_mtt` `vial` keymap;
+  - core: request builders, sans-IO `display::exchange` with retries (shared
+    by hidapi and WebHID), blocking `display::client`, CRC module, tests
+    against a fake firmware;
+  - CLI: `keebscreen display info|send|reset`;
+  - GUI: `KeebScreen vX.Y.Z` badge in Devices, Display section (preview,
+    Send to display, Reset to default) and "Send to display" in Image,
+    native and in the browser.
 
 - **CLI** (`keebscreen`):
   - `dump render`: render a firmware dump as SSD1306 pages (PNG strips with
@@ -34,7 +48,7 @@ First development snapshot. Nothing talks to a keyboard yet.
   - Firmware explorer: virtualized page view of flash dumps (2 MB and up)
     with selectable width, offset ruler, hover offsets, mouse selection,
     hexdump and extraction;
-  - Display and Keymap sections shown as not yet available;
+  - Keymap section shown as not yet available;
   - light and dark theme.
 - **Core** (`keebscreen-core`): 1-bit frame model with rotation, SSD1306
   page encoding/decoding, image conversion and dithering, dump rendering,
