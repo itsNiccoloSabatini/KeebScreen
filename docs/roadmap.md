@@ -60,6 +60,7 @@ placeholder ID `feed:0001`.
 | `device`                     | `Capabilities` probed from a device, drives which sections show | sans-IO probe                              |
 | `convert`, `ssd1306`, `dump` | images → 1-bit frames, SSD1306 pages, dump analysis             | implemented                                |
 | `export`                     | PNG previews and QMK C headers                                  | implemented                                |
+| `picoboot`                   | RP2040 BOOTSEL flash reading (read commands only)               | nusb: native and WebUSB                    |
 
 The CLI and the GUI (`keebscreen-gui`: egui, native via `hidapi` and in the
 browser via wasm + WebHID) are thin layers over the core: the GUI only moves

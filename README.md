@@ -21,7 +21,8 @@ keyboards but doesn't change anything on them yet. What exists today:
   VIA/Vial/KeebScreen badges, image conversion with a live OLED preview, and
   a firmware explorer for flash dumps;
 - firmware-dump analysis (`keebscreen dump render|extract`) to find and recover
-  the original bitmap from *your own* firmware backup;
+  the original bitmap from *your own* firmware backup; the GUI can also read
+  the dump itself from an RP2040 in BOOTSEL mode;
 - the core 1-bit frame model, SSD1306 page encoding and image dithering
   (`keebscreen convert`: Floyd–Steinberg, Atkinson or threshold);
 - read-only capability probes (VIA protocol version, Vial keyboard ID,
@@ -71,6 +72,7 @@ for what is known and what still needs verifying.
 | Section           | What it does                                                                                                                              |
 | ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
 | Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed` |
+| Bootloader        | in Devices: reads the whole flash of an RP2040 in BOOTSEL mode (read commands only) and opens it in the Firmware explorer                 |
 | Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header            |
 | Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`               |
 | Display, Keymap   | shown but disabled until the firmware module (Display) and phase 2 of the roadmap (Keymap) exist                                          |
@@ -85,6 +87,15 @@ On NixOS the dev shell sets `LD_LIBRARY_PATH` for Wayland/X11, Vulkan and
 the host GPU driver. In the browser, WebHID only works on `localhost` or
 HTTPS, and serial numbers are not exposed, so the Vial serial check is
 native-only.
+
+To read a board's firmware from the app, put it in BOOTSEL mode (double-tap
+reset with the KeebScreen firmware, or hold BOOTSEL while plugging it in),
+press **Refresh** in Devices (in the browser: **Connect BOOTSEL…**, WebUSB)
+and **Dump flash**. On Linux the user needs access to `2e8a:0003`, e.g.
+
+```text
+SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", TAG+="uaccess"
+```
 
 ## Getting started
 
