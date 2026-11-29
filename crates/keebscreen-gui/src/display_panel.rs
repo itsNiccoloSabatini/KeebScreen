@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 //! Display section: shown once a keyboard's `keebscreen` module answers.
-//! "Send" is a preview in the keyboard's RAM; "Save as startup image",
-//! "Use at startup", "Restore default at startup", a layer's image and
-//! "Erase" write its flash, each on an explicit click (restore and erase
-//! after a confirmation).
+//! "Send" is a preview in the keyboard's RAM; "Save as base image", the
+//! base layer image (also shown at startup), a layer's image and "Erase"
+//! write its flash, each on an explicit click (erase after a confirmation).
 
 use egui::{Color32, RichText, Sense, Stroke, Ui, vec2};
 use keebscreen_core::display::{Boot, DisplayInfo, Mode};
@@ -19,9 +18,15 @@ const THUMB_ZOOM: f32 = 1.0;
 /// A flash write waiting for the user's confirmation.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirm {
-    RestoreDefault,
     Erase,
 }
+
+/// How the keyboard picks the image, for tooltips.
+const LAYER_RULE: &str = concat!(
+    "The display follows the highest active layer, counting the default layer ",
+    "set with DF(n). If that layer is 0 or has no image of its own, it shows the ",
+    "base image. Send, Show and Reset win until the next layer change.",
+);
 
 /// UI state of the section.
 #[derive(Default)]
@@ -58,11 +63,12 @@ impl DisplayPanel {
             ui.separator();
             self.slots_ui(ui, link, info);
         }
-        if info.has_layer_map() {
+        if info.has_persistent_storage() || info.has_layer_map() {
             ui.add_space(12.0);
             ui.separator();
-            layers_ui(ui, link, info, target.layer_count);
-        } else if info.proto_minor < 3 {
+            images_ui(ui, link, info, target.layer_count);
+        }
+        if !info.has_layer_map() {
             ui.add_space(8.0);
             ui.label(
                 RichText::new(
@@ -112,14 +118,15 @@ impl DisplayPanel {
             let blocker = link.save_blocker(image.frame());
             let save = ui.add_enabled(
                 blocker.is_none(),
-                egui::Button::new("💾 Save as startup image"),
+                egui::Button::new("💾 Save as base image"),
             );
             let save = match &blocker {
                 Some(why) => save.on_disabled_hover_text(why),
                 None => save.on_hover_text(format!(
                     concat!(
-                        "Store it in slot {} of the keyboard's flash and show it at every ",
-                        "power-up. Writes the flash (the keyboard pauses for a moment).",
+                        "Store it in slot {} of the keyboard's flash as the base layer image: ",
+                        "shown at startup and on every layer without an image of its own. ",
+                        "Writes the flash (the keyboard pauses for a moment).",
                     ),
                     self.slot
                 )),
@@ -164,7 +171,6 @@ impl DisplayPanel {
                 ui.spinner();
             }
         });
-        ui.label(RichText::new(format!("At power-up: {}", boot_label(info.boot()))).weak());
         ui.add_space(4.0);
 
         let boot = info.boot();
@@ -178,18 +184,6 @@ impl DisplayPanel {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(
-                    !busy && boot != Boot::Default,
-                    egui::Button::new("↺ Restore default at startup"),
-                )
-                .on_hover_text(
-                    "Show the keymap's own image at power-up again; saved images are kept",
-                )
-                .clicked()
-            {
-                self.confirm = Some(Confirm::RestoreDefault);
-            }
-            if ui
-                .add_enabled(
                     !busy && (info.stored_slots != 0 || boot != Boot::Default),
                     egui::Button::new("🗑 Erase saved images"),
                 )
@@ -201,7 +195,7 @@ impl DisplayPanel {
         });
     }
 
-    /// One slot: thumbnail read from the keyboard, startup badge, actions.
+    /// One slot: thumbnail read from the keyboard, base badge, actions.
     fn slot_card(&mut self, ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, s: u8) {
         let boot = info.boot();
         let busy = link.is_busy();
@@ -250,7 +244,8 @@ impl DisplayPanel {
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(format!("Slot {s}")).small().strong());
                         if is_boot {
-                            badge(ui, "startup", Tone::Good);
+                            badge(ui, "base", Tone::Good)
+                                .on_hover_text("The base layer image, also shown at startup");
                         }
                     });
                     if stored && !is_boot {
@@ -262,15 +257,6 @@ impl DisplayPanel {
                             {
                                 link.show(ui.ctx(), s);
                             }
-                            if ui
-                                .add_enabled(!busy, egui::Button::new("Use at startup").small())
-                                .on_hover_text(
-                                    "Show this image at every power-up (writes the flash)",
-                                )
-                                .clicked()
-                            {
-                                link.set_boot(ui.ctx(), Boot::Slot(s));
-                            }
                         });
                     }
                 });
@@ -280,19 +266,11 @@ impl DisplayPanel {
     fn confirm_dialog(&mut self, ui: &mut Ui, link: &mut DisplayLink) {
         let Some(what) = self.confirm else { return };
         let (title, text, ok) = match what {
-            Confirm::RestoreDefault => (
-                "Restore default at startup?",
-                concat!(
-                    "The keyboard will show its own default image at power-up. ",
-                    "Saved images stay in their slots. This writes the keyboard's flash.",
-                ),
-                "Restore default",
-            ),
             Confirm::Erase => (
                 "Erase saved images?",
                 concat!(
-                    "Every saved image is erased from the keyboard's flash and the keyboard ",
-                    "will show its default image at power-up. This can't be undone.",
+                    "Every saved image and layer image is erased from the keyboard's flash; ",
+                    "the base image goes back to the keymap's default. This can't be undone.",
                 ),
                 "Erase",
             ),
@@ -305,7 +283,6 @@ impl DisplayPanel {
             ui.horizontal(|ui| {
                 if ui.button(ok).clicked() {
                     match what {
-                        Confirm::RestoreDefault => link.set_boot(ui.ctx(), Boot::Default),
                         Confirm::Erase => link.erase(ui.ctx()),
                     }
                     self.confirm = None;
@@ -321,41 +298,42 @@ impl DisplayPanel {
     }
 }
 
-/// One row per layer: which saved slot it shows (with a thumbnail).
-fn layers_ui(ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, layer_count: Option<u8>) {
+/// The base layer image (also shown at startup) and one row per layer
+/// 1…N the keyboard has: which saved slot each shows, with a thumbnail.
+fn images_ui(ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, layer_count: Option<u8>) {
     ui.horizontal_wrapped(|ui| {
-        ui.strong("Layer images");
-        ui.label(
-            RichText::new(
-                "Shown while the layer is the highest active one; \"none\" shows the startup image.",
-            )
-            .weak(),
-        );
+        ui.strong("Layer images").on_hover_text(LAYER_RULE);
+        ui.label(RichText::new("(?)").weak())
+            .on_hover_text(LAYER_RULE);
     });
-    let Some(map) = link.layer_map.clone() else {
-        ui.horizontal(|ui| {
-            ui.spinner();
-            ui.label("Reading the layer map…");
-        });
-        return;
-    };
-    let size = u8::try_from(map.slots.len()).unwrap_or(u8::MAX);
-    let count = layer_count.unwrap_or(4).min(size);
     let storage = info.has_persistent_storage();
-    // With storage only saved slots can be kept for a layer.
+    // With storage only saved slots can be kept.
     let choices: Vec<u8> = (0..info.slot_count)
         .filter(|&s| !storage || info.is_stored(s))
         .collect();
     let busy = link.is_busy();
-    let label = |slot: Option<u8>| match slot {
-        Some(s) => format!("Slot {s}"),
-        None => "none".to_owned(),
-    };
     egui::Grid::new("layer_images")
         .num_columns(3)
         .spacing([12.0, 6.0])
         .show(ui, |ui| {
-            for layer in 0..count {
+            base_row(ui, link, info, &choices);
+
+            if !info.has_layer_map() {
+                return;
+            }
+            let Some(map) = link.layer_map.clone() else {
+                ui.spinner();
+                ui.label("Reading the layer map…");
+                ui.end_row();
+                return;
+            };
+            let size = u8::try_from(map.slots.len()).unwrap_or(u8::MAX);
+            let count = layer_count.unwrap_or(0).min(size);
+            let label = |slot: Option<u8>| match slot {
+                Some(s) => format!("Slot {s}"),
+                None => "same as base".to_owned(),
+            };
+            for layer in 1..count {
                 let current = map.slot(layer);
                 ui.horizontal(|ui| {
                     ui.label(format!("Layer {layer}"));
@@ -377,31 +355,84 @@ fn layers_ui(ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, layer_coun
                 if chosen != current {
                     link.set_layer(ui.ctx(), layer, chosen);
                 }
-                let thumb = vec2(f32::from(info.width) * 0.5, f32::from(info.height) * 0.5);
-                let (rect, _) = ui.allocate_exact_size(thumb, Sense::hover());
-                ui.painter().rect_filled(rect, 2.0, OLED_OFF);
-                if let Some(t) = current.and_then(|s| link.thumbnails.get_mut(&s)) {
-                    let tex = t.texture.get_or_insert_with(|| {
-                        widgets::frame_texture(ui.ctx(), "layer_thumb", &t.frame)
-                    });
-                    ui.painter()
-                        .image(tex.id(), rect, widgets::full_uv(), Color32::WHITE);
-                }
+                thumbnail(ui, link, info, current);
                 ui.end_row();
             }
         });
+    if info.has_layer_map() && layer_count.is_none() {
+        ui.label(
+            RichText::new(
+                "The keyboard didn't report its layer count (VIA): set layer images with `keebscreen display layer`.",
+            )
+            .weak(),
+        );
+    }
     if choices.is_empty() {
         ui.label(RichText::new("Save an image to a slot first.").weak());
     }
-    if count < size {
-        ui.label(
-            RichText::new(format!(
-                "Layers {count}–{} have no image of their own unless set from the CLI.",
-                size - 1
-            ))
-            .weak()
-            .small(),
-        );
+}
+
+/// First row of the layer images: the base layer image, i.e. the startup
+/// choice (shown on layer 0 and every layer without an image of its own).
+fn base_row(ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, choices: &[u8]) {
+    let storage = info.has_persistent_storage();
+    let busy = link.is_busy();
+    let active = link.layer_map.as_ref().map(|m| m.active_layer);
+    let on_base = active
+        .is_some_and(|a| a == 0 || link.layer_map.as_ref().is_some_and(|m| m.slot(a).is_none()));
+    // Base layer image = the startup choice.
+    ui.horizontal(|ui| {
+        ui.label("Base layer image (also shown at startup)")
+            .on_hover_text(LAYER_RULE);
+        if on_base {
+            badge(ui, "showing", Tone::Good);
+        }
+    });
+    let boot = info.boot();
+    if storage {
+        let mut chosen = boot;
+        ui.add_enabled_ui(!busy, |ui| {
+            egui::ComboBox::from_id_salt("base_image")
+                .selected_text(boot_label(boot))
+                .show_ui(ui, |ui| {
+                    for b in [Boot::Default, Boot::Off]
+                        .into_iter()
+                        .chain(choices.iter().map(|&s| Boot::Slot(s)))
+                    {
+                        ui.selectable_value(&mut chosen, b, boot_label(b));
+                    }
+                });
+        });
+        if chosen != boot {
+            link.set_boot(ui.ctx(), chosen);
+        }
+    } else {
+        ui.label(RichText::new("what Send/Reset show (no storage)").weak());
+    }
+    thumbnail(
+        ui,
+        link,
+        info,
+        if let Boot::Slot(s) = boot {
+            Some(s)
+        } else {
+            None
+        },
+    );
+    ui.end_row();
+}
+
+/// Small thumbnail of a saved slot (blank for none).
+fn thumbnail(ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, slot: Option<u8>) {
+    let size = vec2(f32::from(info.width) * 0.5, f32::from(info.height) * 0.5);
+    let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 2.0, OLED_OFF);
+    if let Some(t) = slot.and_then(|s| link.thumbnails.get_mut(&s)) {
+        let tex = t
+            .texture
+            .get_or_insert_with(|| widgets::frame_texture(ui.ctx(), "slot_thumb", &t.frame));
+        ui.painter()
+            .image(tex.id(), rect, widgets::full_uv(), Color32::WHITE);
     }
 }
 
@@ -472,7 +503,7 @@ fn preview(ui: &mut Ui, info: &DisplayInfo, image: &mut ImagePanel) {
 fn slot_label(info: &DisplayInfo, s: u8) -> String {
     let mut label = format!("Slot {s}");
     if info.boot() == Boot::Slot(s) {
-        label.push_str(" (startup)");
+        label.push_str(" (base)");
     } else if info.is_stored(s) {
         label.push_str(" (saved)");
     }

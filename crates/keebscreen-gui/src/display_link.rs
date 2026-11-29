@@ -218,16 +218,22 @@ impl DisplayLink {
             Job::Save { slot, boot } => {
                 self.stale.push(slot);
                 let what = if boot {
-                    format!("Saved to slot {slot}: shown at every power-up")
+                    format!("Saved to slot {slot} as the base image (also at startup)")
                 } else {
                     format!("Saved to slot {slot}")
                 };
                 with_write(&what, write)
             }
-            Job::SetBoot(boot) => with_write(&format!("At power-up: {boot}"), write),
+            Job::SetBoot(boot) => with_write(
+                &format!("Base layer image (also at startup): {boot}"),
+                write,
+            ),
             Job::Erase => {
                 self.thumbnails.clear();
-                with_write("Saved images erased: default image at power-up", write)
+                with_write(
+                    "Saved images erased: the default image is the base again",
+                    write,
+                )
             }
             Job::ReadSlots(slots) => {
                 self.store_thumbnails(&slots, &done);
@@ -240,7 +246,7 @@ impl DisplayLink {
             Job::SetLayer { layer, slot } => {
                 let what = match slot {
                     Some(s) => format!("Layer {layer} shows slot {s}"),
-                    None => format!("Layer {layer} shows the startup image"),
+                    None => format!("Layer {layer} shows the base image"),
                 };
                 if self
                     .target
@@ -306,7 +312,7 @@ impl DisplayLink {
         }
     }
 
-    /// Gives `layer` the image of `slot` (`None`: the startup image).
+    /// Gives `layer` (1..) the image of `slot` (`None`: the base image).
     /// Stored in flash when the firmware has storage.
     pub fn set_layer(&mut self, ctx: &egui::Context, layer: u8, slot: Option<u8>) {
         let job = match &self.target {
@@ -364,7 +370,7 @@ impl DisplayLink {
     }
 
     /// Uploads `frame` to `slot`, stores it in flash and, with `boot`, makes
-    /// it the startup image.
+    /// it the base layer image (also shown at startup).
     pub fn save(&mut self, ctx: &egui::Context, frame: &Frame, slot: u8, boot: bool) {
         let job = self.upload(frame, slot, true).and_then(|ex| {
             let Some(t) = &self.target else {

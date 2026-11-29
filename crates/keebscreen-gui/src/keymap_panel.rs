@@ -92,7 +92,10 @@ impl KeymapPanel {
                 }
                 let tab = ui.selectable_label(self.layer == l, text);
                 let tab = if link.active_layer == Some(l) {
-                    tab.on_hover_text("Active on the keyboard right now")
+                    tab.on_hover_text(concat!(
+                        "Active on the keyboard right now: the highest active layer, ",
+                        "counting the default layer set with DF(n)",
+                    ))
                 } else {
                     tab
                 };
