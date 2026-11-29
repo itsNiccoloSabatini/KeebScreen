@@ -17,7 +17,10 @@ mod display_link;
 mod display_panel;
 mod explorer;
 mod image_panel;
+mod keymap_link;
+mod keymap_panel;
 mod platform;
+mod runner;
 #[cfg(target_arch = "wasm32")]
 mod webhid;
 mod widgets;

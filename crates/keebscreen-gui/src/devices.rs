@@ -10,6 +10,7 @@ use keebscreen_core::transport::HidInterfaceInfo;
 
 use crate::bootsel::BootselPanel;
 use crate::display_link::{DeviceHandle, Target};
+use crate::keymap_link::KeymapTarget;
 use crate::platform::{Inbox, LoadedFile};
 use crate::widgets::{Tone, badge};
 
@@ -58,11 +59,22 @@ impl DevicesPanel {
                 return None;
             };
             Some(Target {
-                name: e.info.product.clone().unwrap_or_else(|| {
-                    format!("{:04x}:{:04x}", e.info.vendor_id, e.info.product_id)
-                }),
+                name: device_name(&e.info),
                 handle: handle(e),
                 info: info.clone(),
+                layer_count: caps.layer_count,
+            })
+        })
+    }
+
+    /// The first keyboard whose keymap can be read (VIA + Vial).
+    pub fn keymap_target(&self) -> Option<KeymapTarget> {
+        self.entries.iter().find_map(|e| {
+            let Ok(caps) = &e.caps else { return None };
+            caps.has_keymap().then(|| KeymapTarget {
+                name: device_name(&e.info),
+                handle: handle(e),
+                caps: caps.clone(),
             })
         })
     }
@@ -137,6 +149,17 @@ impl DevicesPanel {
     }
 }
 
+fn device_name(info: &HidInterfaceInfo) -> String {
+    info.product
+        .clone()
+        .unwrap_or_else(|| format!("{:04x}:{:04x}", info.vendor_id, info.product_id))
+}
+
+/// Tooltip of a "no answer" badge.
+fn no_answer() -> String {
+    format!("The keyboard didn't answer within {PROBE_TIMEOUT_MS} ms")
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 fn handle(entry: &DeviceEntry) -> DeviceHandle {
     entry.info.clone()
@@ -160,7 +183,7 @@ fn device_card(ui: &mut Ui, entry: &DeviceEntry) {
         });
         ui.horizontal_wrapped(|ui| {
             ui.monospace(format!("{:04x}:{:04x}", info.vendor_id, info.product_id));
-            if let Some(serial) = &info.serial_number {
+            if let Some(serial) = info.serial_number.as_ref().filter(|s| !s.is_empty()) {
                 ui.label(RichText::new("serial").weak());
                 ui.monospace(serial);
             }
@@ -179,12 +202,14 @@ fn capability_badges(ui: &mut Ui, caps: &Capabilities) {
     ui.horizontal_wrapped(|ui| {
         match caps.via_protocol {
             Some(v) => badge(ui, &format!("VIA v{v}"), Tone::Good),
-            None => badge(ui, "VIA: no answer", Tone::Neutral),
+            None => badge(ui, "VIA: no answer", Tone::Neutral).on_hover_text(no_answer()),
         };
         match &caps.vial {
             Some(id) => badge(ui, &format!("Vial v{}", id.protocol), Tone::Good)
                 .on_hover_text(format!("Keyboard UID {}", id.uid_hex())),
-            None if caps.vial_serial => badge(ui, "Vial serial, no answer", Tone::Warn),
+            None if caps.vial_serial => {
+                badge(ui, "Vial serial, no answer", Tone::Warn).on_hover_text(no_answer())
+            }
             None => badge(ui, "Vial: no", Tone::Neutral),
         };
         match &caps.display {
@@ -225,8 +250,13 @@ fn capability_badges(ui: &mut Ui, caps: &Capabilities) {
             DisplayStatus::Error(code) => {
                 badge(ui, &format!("KeebScreen: error 0x{code:02X}"), Tone::Warn)
             }
-            DisplayStatus::Unknown => badge(ui, "KeebScreen: no answer", Tone::Neutral),
+            DisplayStatus::Unknown => {
+                badge(ui, "KeebScreen: no answer", Tone::Neutral).on_hover_text(no_answer())
+            }
         };
+        if let Some(n) = caps.layer_count {
+            badge(ui, &format!("{n} layers"), Tone::Neutral);
+        }
     });
     if let Some(id) = &caps.vial {
         ui.label(

@@ -577,9 +577,11 @@ mod store {
             let size = size_label(usize::try_from(entry.size).unwrap_or(usize::MAX));
             ui.label(format!(
                 concat!(
-                    "The first {} of the board's flash will match this file: firmware and the ",
-                    "keymap saved with VIA/Vial. Sectors that already match are skipped; the ",
-                    "others are erased, written and read back. Then the board restarts.",
+                    "The first {} of the board's flash will match this file: the firmware, ",
+                    "the keymap saved with VIA/Vial and, for a full backup, the images saved ",
+                    "with KeebScreen, all as they were when the backup was made. Sectors that ",
+                    "already match are skipped; the others are erased, written and read back. ",
+                    "Then the board restarts.",
                 ),
                 size
             ));

@@ -8,8 +8,7 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
-use keebscreen_core::display::exchange::{Exchange, Step};
-use keebscreen_core::transport::{REPORT_SIZE, Report};
+use keebscreen_core::transport::{Operation, REPORT_SIZE, Report, Step};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::Closure;
 use web_sys::{HidDevice, HidInputReportEvent};
@@ -84,11 +83,11 @@ impl Session {
         }
     }
 
-    /// Runs a display [`Exchange`] to completion (the async twin of
-    /// `keebscreen_core::display::client::run`).
+    /// Runs an [`Operation`] to completion (the async twin of
+    /// `keebscreen_core::transport::run_blocking`).
     pub async fn run(
         &self,
-        ex: &mut Exchange,
+        ex: &mut impl Operation,
         mut progress: impl FnMut(usize, usize),
     ) -> Result<(), String> {
         while let Some(req) = ex.request().copied() {

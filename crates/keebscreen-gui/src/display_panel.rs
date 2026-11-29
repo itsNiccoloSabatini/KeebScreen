@@ -2,8 +2,9 @@
 
 //! Display section: shown once a keyboard's `keebscreen` module answers.
 //! "Send" is a preview in the keyboard's RAM; "Save as startup image",
-//! "Use at startup", "Restore default at startup" and "Erase" write its
-//! flash, each on an explicit click (the last two after a confirmation).
+//! "Use at startup", "Restore default at startup", a layer's image and
+//! "Erase" write its flash, each on an explicit click (restore and erase
+//! after a confirmation).
 
 use egui::{Color32, RichText, Sense, Stroke, Ui, vec2};
 use keebscreen_core::display::{Boot, DisplayInfo, Mode};
@@ -56,6 +57,19 @@ impl DisplayPanel {
             ui.add_space(12.0);
             ui.separator();
             self.slots_ui(ui, link, info);
+        }
+        if info.has_layer_map() {
+            ui.add_space(12.0);
+            ui.separator();
+            layers_ui(ui, link, info, target.layer_count);
+        } else if info.proto_minor < 3 {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(
+                    "An image per layer needs the KeebScreen module 0.3 or newer (flash a new build).",
+                )
+                .weak(),
+            );
         }
         self.confirm_dialog(ui, link);
     }
@@ -307,6 +321,90 @@ impl DisplayPanel {
     }
 }
 
+/// One row per layer: which saved slot it shows (with a thumbnail).
+fn layers_ui(ui: &mut Ui, link: &mut DisplayLink, info: &DisplayInfo, layer_count: Option<u8>) {
+    ui.horizontal_wrapped(|ui| {
+        ui.strong("Layer images");
+        ui.label(
+            RichText::new(
+                "Shown while the layer is the highest active one; \"none\" shows the startup image.",
+            )
+            .weak(),
+        );
+    });
+    let Some(map) = link.layer_map.clone() else {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label("Reading the layer map…");
+        });
+        return;
+    };
+    let size = u8::try_from(map.slots.len()).unwrap_or(u8::MAX);
+    let count = layer_count.unwrap_or(4).min(size);
+    let storage = info.has_persistent_storage();
+    // With storage only saved slots can be kept for a layer.
+    let choices: Vec<u8> = (0..info.slot_count)
+        .filter(|&s| !storage || info.is_stored(s))
+        .collect();
+    let busy = link.is_busy();
+    let label = |slot: Option<u8>| match slot {
+        Some(s) => format!("Slot {s}"),
+        None => "none".to_owned(),
+    };
+    egui::Grid::new("layer_images")
+        .num_columns(3)
+        .spacing([12.0, 6.0])
+        .show(ui, |ui| {
+            for layer in 0..count {
+                let current = map.slot(layer);
+                ui.horizontal(|ui| {
+                    ui.label(format!("Layer {layer}"));
+                    if map.active_layer == layer {
+                        badge(ui, "active", Tone::Good);
+                    }
+                });
+                let mut chosen = current;
+                ui.add_enabled_ui(!busy, |ui| {
+                    egui::ComboBox::from_id_salt(("layer_slot", layer))
+                        .selected_text(label(current))
+                        .show_ui(ui, |ui| {
+                            ui.selectable_value(&mut chosen, None, label(None));
+                            for &s in &choices {
+                                ui.selectable_value(&mut chosen, Some(s), label(Some(s)));
+                            }
+                        });
+                });
+                if chosen != current {
+                    link.set_layer(ui.ctx(), layer, chosen);
+                }
+                let thumb = vec2(f32::from(info.width) * 0.5, f32::from(info.height) * 0.5);
+                let (rect, _) = ui.allocate_exact_size(thumb, Sense::hover());
+                ui.painter().rect_filled(rect, 2.0, OLED_OFF);
+                if let Some(t) = current.and_then(|s| link.thumbnails.get_mut(&s)) {
+                    let tex = t.texture.get_or_insert_with(|| {
+                        widgets::frame_texture(ui.ctx(), "layer_thumb", &t.frame)
+                    });
+                    ui.painter()
+                        .image(tex.id(), rect, widgets::full_uv(), Color32::WHITE);
+                }
+                ui.end_row();
+            }
+        });
+    if choices.is_empty() {
+        ui.label(RichText::new("Save an image to a slot first.").weak());
+    }
+    if count < size {
+        ui.label(
+            RichText::new(format!(
+                "Layers {count}–{} have no image of their own unless set from the CLI.",
+                size - 1
+            ))
+            .weak()
+            .small(),
+        );
+    }
+}
+
 fn header(ui: &mut Ui, name: &str, info: &DisplayInfo) {
     let (maj, min, patch) = info.module_version;
     ui.horizontal_wrapped(|ui| {
@@ -413,7 +511,7 @@ mod tests {
     fn info(capabilities: u16) -> DisplayInfo {
         DisplayInfo {
             proto_major: 0,
-            proto_minor: 2,
+            proto_minor: 3,
             width: 128,
             height: 32,
             rotation: 0,
@@ -421,8 +519,8 @@ mod tests {
             slot_count: 8,
             slot_size: 512,
             max_chunk: 20,
-            capabilities,
-            module_version: (0, 2, 0),
+            capabilities: capabilities | capability::LAYER_MAP,
+            module_version: (0, 3, 0),
             mode: Mode::Slot as u8,
             active_slot: 2,
             boot_mode: Mode::Slot as u8,
@@ -446,6 +544,7 @@ mod tests {
                 serial_number: None,
             },
             info,
+            layer_count: Some(4),
         }
     }
 
@@ -455,6 +554,13 @@ mod tests {
         for caps in [capability::PERSISTENT_STORAGE, 0] {
             let mut link = DisplayLink::default();
             link.set_target(Some(target(info(caps))));
+            let mut slots = vec![None; 16];
+            slots[1] = Some(2);
+            link.layer_map = Some(keebscreen_core::display::LayerMap {
+                active_layer: 1,
+                layer_slot: Some(2),
+                slots,
+            });
             link.thumbnails.insert(
                 2,
                 Thumbnail {

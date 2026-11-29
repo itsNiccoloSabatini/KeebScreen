@@ -9,6 +9,8 @@ use crate::display_link::DisplayLink;
 use crate::display_panel::DisplayPanel;
 use crate::explorer::ExplorerPanel;
 use crate::image_panel::{IMAGE_EXTENSIONS, ImagePanel};
+use crate::keymap_link::KeymapLink;
+use crate::keymap_panel::KeymapPanel;
 use crate::platform;
 
 const ROADMAP_URL: &str =
@@ -42,12 +44,12 @@ impl Section {
         }
     }
 
-    /// Sections that need something not available (yet): Display needs a
-    /// keyboard with the KeebScreen module, Keymap is phase 2.
-    fn available(self, link: &DisplayLink) -> bool {
+    /// Sections that need a capable keyboard: Display needs the KeebScreen
+    /// module, Keymap needs VIA + Vial.
+    fn available(self, display: &DisplayLink, keymap: &KeymapLink) -> bool {
         match self {
-            Self::Display => link.target().is_some(),
-            Self::Keymap => false,
+            Self::Display => display.target().is_some(),
+            Self::Keymap => keymap.target().is_some(),
             _ => true,
         }
     }
@@ -60,6 +62,8 @@ pub struct KeebScreenApp {
     explorer: ExplorerPanel,
     display: DisplayLink,
     display_panel: DisplayPanel,
+    keymap: KeymapLink,
+    keymap_panel: KeymapPanel,
 }
 
 impl KeebScreenApp {
@@ -71,6 +75,8 @@ impl KeebScreenApp {
             explorer: ExplorerPanel::default(),
             display: DisplayLink::default(),
             display_panel: DisplayPanel::default(),
+            keymap: KeymapLink::default(),
+            keymap_panel: KeymapPanel::default(),
         }
     }
 
@@ -110,7 +116,7 @@ impl KeebScreenApp {
         );
         ui.add_space(12.0);
         for section in Section::ALL {
-            let text = if section.available(&self.display) {
+            let text = if section.available(&self.display, &self.keymap) {
                 RichText::new(section.label())
             } else {
                 RichText::new(section.label()).weak()
@@ -123,6 +129,10 @@ impl KeebScreenApp {
                 )
                 .clicked()
             {
+                if section == Section::Display && self.section != Section::Display {
+                    // The active layer changes as keys are held: read it again.
+                    self.display.refresh_layers();
+                }
                 self.section = section;
             }
         }
@@ -137,7 +147,12 @@ impl KeebScreenApp {
 impl eframe::App for KeebScreenApp {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.handle_drops(ui);
+        // One job on the device at a time: WebHID can't share it.
+        self.display.device_busy_elsewhere = self.keymap.is_busy();
         self.display.poll(ui.ctx());
+        let keymap_visible = self.section == Section::Keymap;
+        self.keymap
+            .poll(ui.ctx(), keymap_visible, self.display.is_busy());
 
         egui::Panel::left("sidebar")
             .resizable(false)
@@ -161,15 +176,23 @@ impl eframe::App for KeebScreenApp {
                     "(or connect, in the browser) in the Devices section.",
                 ),
             ),
+            Section::Keymap if self.keymap.target().is_some() => {
+                self.keymap_panel.ui(ui, &mut self.keymap);
+            }
             Section::Keymap => unavailable(
                 ui,
                 "Keymap",
-                "Reading and editing the keymap over VIA/Vial is planned for phase 2 of the roadmap.",
+                concat!(
+                    "Reading the keymap needs a keyboard that answers VIA and Vial (Vial ",
+                    "keyboards carry their own layout). Plug it in and refresh (or connect, ",
+                    "in the browser) in the Devices section.",
+                ),
             ),
         });
 
         if self.devices.take_scan_update() {
             self.display.set_target(self.devices.display_target());
+            self.keymap.set_target(self.devices.keymap_target());
         }
         if let Some(dump) = self.devices.take_explorer_file() {
             self.explorer.load(dump);
@@ -183,7 +206,7 @@ fn unavailable(ui: &mut Ui, title: &str, why: &str) {
     ui.add_space(8.0);
     egui::Frame::group(ui.style()).show(ui, |ui| {
         ui.set_width(ui.available_width().min(560.0));
-        ui.label(RichText::new("Not available yet").strong());
+        ui.label(RichText::new("Not available").strong());
         ui.label(why);
         ui.add_space(4.0);
         ui.hyperlink_to("Roadmap (docs/roadmap.md)", ROADMAP_URL);
@@ -206,6 +229,9 @@ mod tests {
             include_str!("display_panel.rs"),
             include_str!("explorer.rs"),
             include_str!("image_panel.rs"),
+            include_str!("keymap_link.rs"),
+            include_str!("keymap_panel.rs"),
+            include_str!("runner.rs"),
             include_str!("main.rs"),
             include_str!("platform.rs"),
             include_str!("webhid.rs"),
@@ -216,9 +242,14 @@ mod tests {
             .textures_delta
             .clear();
         let missing: Vec<char> = ctx.fonts_mut(|fonts| {
+            // Key labels come from the core (e.g. KC_TRNS).
+            let labels: String = (0..=0xFFFFu16)
+                .map(|c| keebscreen_core::via::keycodes::decode(c).label)
+                .collect();
             let mut chars: Vec<char> = SOURCES
                 .iter()
                 .flat_map(|s| s.chars())
+                .chain(labels.chars())
                 .filter(|c| !c.is_ascii())
                 .collect();
             chars.sort_unstable();

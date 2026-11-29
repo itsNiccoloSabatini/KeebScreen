@@ -6,26 +6,22 @@
 //! `keebscreen_core::display::exchange`; this module only runs a job's
 //! exchanges on a worker thread (hidapi) or a future (WebHID).
 //!
-//! Only [`DisplayLink::save`], [`DisplayLink::set_boot`] and
-//! [`DisplayLink::erase`] write the keyboard's flash; everything else stays
-//! in its RAM.
+//! Only [`DisplayLink::save`], [`DisplayLink::set_boot`],
+//! [`DisplayLink::set_layer`] and [`DisplayLink::erase`] write the
+//! keyboard's flash; everything else stays in its RAM.
 
 use std::collections::BTreeMap;
 
 use egui::TextureHandle;
 use keebscreen_core::display::exchange::Exchange;
 use keebscreen_core::display::{
-    Boot, DEFAULT_CHANNEL, DisplayInfo, Mode, Seq, Source, WriteReport,
+    Boot, Command, DEFAULT_CHANNEL, DisplayInfo, LayerMap, Mode, Seq, Source, WriteReport, offset,
 };
 use keebscreen_core::{Error, Frame, decode_ssd1306_pages};
 
 use crate::platform::Inbox;
-
-/// How to reach the device again: the hidapi interface, or the WebHID device.
-#[cfg(not(target_arch = "wasm32"))]
-pub type DeviceHandle = keebscreen_core::transport::HidInterfaceInfo;
-#[cfg(target_arch = "wasm32")]
-pub type DeviceHandle = web_sys::HidDevice;
+pub use crate::runner::DeviceHandle;
+use crate::runner::{self, Op, Outcome};
 
 /// A keyboard with the display module.
 #[derive(Clone)]
@@ -33,6 +29,14 @@ pub struct Target {
     pub name: String,
     pub handle: DeviceHandle,
     pub info: DisplayInfo,
+    /// Dynamic keymap layers, if VIA answered.
+    pub layer_count: Option<u8>,
+}
+
+/// Whether `ex` ended with a `GET_INFO` answer.
+fn is_info(ex: &Exchange) -> bool {
+    ex.last_response()
+        .is_some_and(|r| r[offset::CMD] == Command::GetInfo as u8)
 }
 
 /// What a job does; decides how its finished exchanges are read.
@@ -49,9 +53,13 @@ enum Job {
     Show(u8),
     /// Reads these stored slots back for the thumbnails.
     ReadSlots(Vec<u8>),
+    SetLayer {
+        layer: u8,
+        slot: Option<u8>,
+    },
+    /// Reads the layer map (after connecting).
+    ReadLayers,
 }
-
-type JobResult = Result<(Job, Vec<Exchange>), String>;
 
 /// A stored frame read back from the keyboard.
 pub struct Thumbnail {
@@ -66,7 +74,15 @@ pub struct DisplayLink {
     busy: bool,
     progress: Inbox<(usize, usize)>,
     last_progress: Option<(usize, usize)>,
-    result: Inbox<JobResult>,
+    running: Option<Job>,
+    result: Inbox<Outcome>,
+    /// The layer-to-slot map, if the module has one.
+    pub layer_map: Option<LayerMap>,
+    /// The layer map must be (re-)read.
+    layers_stale: bool,
+    /// Another job (the Keymap section) is using the device: WebHID can't
+    /// share it, so display jobs wait.
+    pub device_busy_elsewhere: bool,
     /// Stored slots read back, by slot.
     pub thumbnails: BTreeMap<u8, Thumbnail>,
     /// Stored slots whose thumbnail must be (re-)read.
@@ -87,7 +103,9 @@ impl DisplayLink {
             self.thumbnails.clear();
             self.stale.clear();
             self.status = None;
+            self.layer_map = None;
         }
+        self.layers_stale = self.target.as_ref().is_some_and(|t| t.info.has_layer_map());
         self.refresh_stale();
     }
 
@@ -96,7 +114,7 @@ impl DisplayLink {
     }
 
     pub fn is_busy(&self) -> bool {
-        self.busy
+        self.busy || self.device_busy_elsewhere
     }
 
     /// Whether the thumbnails are still being read.
@@ -118,7 +136,7 @@ impl DisplayLink {
         let Some(frame) = frame else {
             return Some("Open an image first".into());
         };
-        if self.busy {
+        if self.is_busy() {
             return Some("Busy".into());
         }
         target.info.encode_frame(frame).err().map(|e| e.to_string())
@@ -142,29 +160,50 @@ impl DisplayLink {
         if let Some(result) = self.result.take() {
             self.busy = false;
             self.last_progress = None;
-            self.finish(result);
+            if let Some(job) = self.running.take() {
+                let done = result.map(|ops| {
+                    ops.into_iter()
+                        .filter_map(|op| match op {
+                            Op::Display(ex) => Some(ex),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                self.finish(job, done);
+            }
         }
-        if !self.busy && !self.stale.is_empty() {
+        if self.is_busy() {
+            return;
+        }
+        if self.layers_stale {
+            self.read_layers(ctx);
+        } else if !self.stale.is_empty() {
             self.read_thumbnails(ctx);
         }
     }
 
-    fn finish(&mut self, result: JobResult) {
-        let (job, done) = match result {
+    fn finish(&mut self, job: Job, result: Result<Vec<Exchange>, String>) {
+        let done = match result {
             Ok(r) => r,
             Err(e) => {
-                // Don't retry thumbnails in a loop if reading fails.
+                // Don't retry reads in a loop if they fail.
                 self.stale.clear();
+                self.layers_stale = false;
                 self.status = Some(Err(e));
                 return;
             }
         };
-        // Every job but the thumbnail read ends with a GET_INFO.
-        if !matches!(job, Job::ReadSlots(_))
-            && let Some(info) = done.last().and_then(|ex| ex.info().ok())
+        if let Some(info) = done
+            .iter()
+            .rev()
+            .find(|ex| is_info(ex))
+            .and_then(|ex| ex.info().ok())
             && let Some(t) = &mut self.target
         {
             t.info = info;
+        }
+        if let Some(map) = done.iter().find_map(Exchange::layer_map) {
+            self.layer_map = Some(map);
         }
         let write = done.iter().fold(WriteReport::default(), |mut acc, ex| {
             let r = ex.write_report();
@@ -193,6 +232,25 @@ impl DisplayLink {
             Job::ReadSlots(slots) => {
                 self.store_thumbnails(&slots, &done);
                 return;
+            }
+            Job::ReadLayers => {
+                self.layers_stale = false;
+                return;
+            }
+            Job::SetLayer { layer, slot } => {
+                let what = match slot {
+                    Some(s) => format!("Layer {layer} shows slot {s}"),
+                    None => format!("Layer {layer} shows the startup image"),
+                };
+                if self
+                    .target
+                    .as_ref()
+                    .is_some_and(|t| t.info.has_persistent_storage())
+                {
+                    with_write(&what, write)
+                } else {
+                    format!("{what} (RAM only: until power-off)")
+                }
             }
         };
         self.status = Some(Ok(message));
@@ -231,6 +289,38 @@ impl DisplayLink {
             }
         }
         self.stale.retain(|&s| info.is_stored(s));
+    }
+
+    fn read_layers(&mut self, ctx: &egui::Context) {
+        let Some(t) = &self.target else { return };
+        match Exchange::get_layer_map(DEFAULT_CHANNEL, &mut self.seq, &t.info) {
+            Ok(ex) => self.start(ctx, Job::ReadLayers, vec![ex], false),
+            Err(_) => self.layers_stale = false,
+        }
+    }
+
+    /// Re-reads the layer map (the active layer changes as keys are held).
+    pub fn refresh_layers(&mut self) {
+        if self.target.as_ref().is_some_and(|t| t.info.has_layer_map()) {
+            self.layers_stale = true;
+        }
+    }
+
+    /// Gives `layer` the image of `slot` (`None`: the startup image).
+    /// Stored in flash when the firmware has storage.
+    pub fn set_layer(&mut self, ctx: &egui::Context, layer: u8, slot: Option<u8>) {
+        let job = match &self.target {
+            Some(t) => Exchange::set_layer(
+                DEFAULT_CHANNEL,
+                &mut self.seq,
+                &t.info,
+                layer,
+                slot,
+                t.info.has_persistent_storage(),
+            ),
+            None => return,
+        };
+        self.start_or_fail(ctx, Job::SetLayer { layer, slot }, job.map(|ex| vec![ex]));
     }
 
     fn read_thumbnails(&mut self, ctx: &egui::Context) {
@@ -341,23 +431,26 @@ impl DisplayLink {
         refresh: bool,
     ) {
         let Some(target) = &self.target else { return };
-        if self.busy {
+        if self.is_busy() {
             return;
         }
         if refresh {
             exchanges.push(Exchange::get_info(DEFAULT_CHANNEL, &mut self.seq));
+            if let Ok(ex) = Exchange::get_layer_map(DEFAULT_CHANNEL, &mut self.seq, &target.info) {
+                exchanges.push(ex);
+            }
         }
         self.busy = true;
         if refresh {
             self.status = None;
         }
-        let total = exchanges.iter().map(|ex| ex.progress().1).sum();
-        self.last_progress = Some((0, total));
-        backend::run(
+        let ops: Vec<Op> = exchanges.into_iter().map(Op::Display).collect();
+        self.last_progress = Some((0, runner::total(&ops)));
+        self.running = Some(job);
+        runner::run(
             ctx,
             target.handle.clone(),
-            job,
-            exchanges,
+            ops,
             self.progress.clone(),
             self.result.clone(),
         );
@@ -369,107 +462,5 @@ fn with_write(what: &str, write: WriteReport) -> String {
         format!("{what} (flash written, keyboard busy {} ms)", write.ms)
     } else {
         format!("{what} (already so: nothing written)")
-    }
-}
-
-/// Reports progress over all the exchanges of a job.
-struct Progress {
-    done_before: usize,
-    total: usize,
-}
-
-impl Progress {
-    fn new(exchanges: &[Exchange]) -> Self {
-        Self {
-            done_before: 0,
-            total: exchanges.iter().map(|ex| ex.progress().1).sum(),
-        }
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-mod backend {
-    use keebscreen_core::display::client::{self, DEFAULT_TIMEOUT};
-    use keebscreen_core::display::exchange::Exchange;
-    use keebscreen_core::transport::native::{HidapiTransport, api};
-
-    use super::{DeviceHandle, Job, JobResult, Progress};
-    use crate::platform::Inbox;
-
-    pub fn run(
-        ctx: &egui::Context,
-        handle: DeviceHandle,
-        job: Job,
-        mut exchanges: Vec<Exchange>,
-        progress: Inbox<(usize, usize)>,
-        result: Inbox<JobResult>,
-    ) {
-        let ctx = ctx.clone();
-        std::thread::spawn(move || {
-            let mut p = Progress::new(&exchanges);
-            let outcome = api()
-                .and_then(|api| HidapiTransport::open(&api, &handle))
-                .and_then(|mut t| {
-                    for ex in &mut exchanges {
-                        client::run(&mut t, ex, DEFAULT_TIMEOUT, |d, _| {
-                            progress.put((p.done_before + d, p.total));
-                            ctx.request_repaint();
-                        })?;
-                        p.done_before += ex.progress().1;
-                    }
-                    Ok(())
-                });
-            result.put(
-                outcome
-                    .map(|()| (job, exchanges))
-                    .map_err(|e| e.to_string()),
-            );
-            ctx.request_repaint();
-        });
-    }
-}
-
-#[cfg(target_arch = "wasm32")]
-mod backend {
-    use keebscreen_core::display::exchange::Exchange;
-
-    use super::{DeviceHandle, Job, JobResult, Progress};
-    use crate::platform::{Inbox, spawn};
-    use crate::webhid::Session;
-
-    pub fn run(
-        ctx: &egui::Context,
-        device: DeviceHandle,
-        job: Job,
-        mut exchanges: Vec<Exchange>,
-        progress: Inbox<(usize, usize)>,
-        result: Inbox<JobResult>,
-    ) {
-        let ctx = ctx.clone();
-        spawn(async move {
-            let mut p = Progress::new(&exchanges);
-            let outcome = match Session::open(&device).await {
-                Ok(session) => {
-                    let mut r = Ok(());
-                    for ex in &mut exchanges {
-                        r = session
-                            .run(ex, |d, _| {
-                                progress.put((p.done_before + d, p.total));
-                                ctx.request_repaint();
-                            })
-                            .await;
-                        if r.is_err() {
-                            break;
-                        }
-                        p.done_before += ex.progress().1;
-                    }
-                    session.close().await;
-                    r
-                }
-                Err(e) => Err(e),
-            };
-            result.put(outcome.map(|()| (job, exchanges)));
-            ctx.request_repaint();
-        });
     }
 }

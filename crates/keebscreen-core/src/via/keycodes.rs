@@ -199,7 +199,7 @@ pub fn decode(code: u16) -> Keycode {
         return k("KC_NO".into(), String::new(), Kind::None);
     }
     if code == KC_TRNS {
-        return k("KC_TRNS".into(), "\u{25BD}".into(), Kind::Transparent);
+        return k("KC_TRNS".into(), "TRNS".into(), Kind::Transparent);
     }
     // Exact table entries win (QK_BOOT, magic keys… live inside ranges).
     if let Some(e) = lookup(code) {
