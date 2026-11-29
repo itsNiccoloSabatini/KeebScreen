@@ -15,16 +15,18 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 ## Status
 
 🚧 **Early work in progress** (`0.1.0-alpha.1`). The app can detect
-keyboards, show images live on the display of a keyboard running the
-`keebscreen` firmware module (in RAM: a reboot restores the default image),
-and back up and restore the flash of RP2040 boards; it doesn't save images
-to the keyboard or change keymaps yet. What exists today:
+keyboards, show images on the display of a keyboard running the
+`keebscreen` firmware module (as a live preview, or saved in its flash as
+the startup image), and back up and restore the flash of RP2040 boards; it
+doesn't change keymaps yet. What exists today:
 
-- the `keebscreen` **firmware module** (phase 1a): live preview over raw
-  HID next to Vial, `keebscreen display info|send|reset`;
+- the `keebscreen` **firmware module** (phases 1a–1b): live preview over raw
+  HID next to Vial, startup images saved in a dedicated flash region,
+  `keebscreen display info|send [--save]|reset|boot|erase`;
 - a desktop and web **GUI** (`keebscreen-gui`): device detection with
   VIA/Vial/KeebScreen badges, image conversion with a live OLED preview,
-  "Send to display" and a Display section (native and WebHID), and a
+  "Send to display" and a Display section with saved-image slots (native
+  and WebHID), and a
   firmware explorer for flash dumps;
 - firmware-dump analysis (`keebscreen dump render|extract`) to find and recover
   the original bitmap from *your own* firmware backup; the GUI can also read
@@ -82,7 +84,7 @@ for what is known and what still needs verifying.
 | Bootloader        | in Devices: dumps the flash of an RP2040 in BOOTSEL mode into dated backups, opens them in the explorer, restores one with read-back check                                                       |
 | Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header; **Send to display** when a keyboard with the module is connected |
 | Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`                                                                      |
-| Display           | enabled when a keyboard's `keebscreen` module answers: module info, preview of the Image frame, **Send to display**, **Reset to default**                                                        |
+| Display           | enabled when a keyboard's `keebscreen` module answers: preview of the Image frame, **Send** (RAM), **Save as startup image** (flash), saved slots with thumbnails, restore default / erase       |
 | Keymap            | shown but disabled until phase 2 of the roadmap                                                                                                                                                  |
 
 ```sh
@@ -144,13 +146,17 @@ just fw                 # -> firmware/vial-qmk/khor_mtt_vial.uf2
 just restore backups/<file>.bin   # prints the commands to restore a full backup
 ```
 
-Show an image on a keyboard running the `keebscreen` module (RAM only,
-`reset` or a reboot brings back the default image):
+Show an image on a keyboard running the `keebscreen` module. `send` alone
+is a preview in RAM (`reset` or a power cycle brings back the default
+image); `--save` stores it in the keyboard's flash and shows it at every
+power-up:
 
 ```sh
 keebscreen display info
-keebscreen display send logo.png --dither atkinson
-keebscreen display reset
+keebscreen display send logo.png --dither atkinson         # preview
+keebscreen display send logo.png --save --slot 1           # startup image
+keebscreen display boot default                            # keymap image at power-up
+keebscreen display erase                                   # asks first; --yes for scripts
 ```
 
 Convert an image for a 128×32 display:

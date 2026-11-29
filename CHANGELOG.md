@@ -11,6 +11,28 @@ First development snapshot.
 
 ### Added
 
+- **Display, phase 1b — startup image saved in flash** (protocol 0.2,
+  module 0.2.0):
+  - firmware: dedicated storage region set by the board
+    (`KEEBSCREEN_STORAGE_OFFSET`/`SIZE`; `khor_mtt`: `0x1F0000`, 36 KiB,
+    below Vial's wear-leveling area, checked at build and run time); header
+    plus one sector per slot, each record with CRC-32, data written before its
+    record, invalid or foreign records ignored; `COMMIT`/`SET_MODE` persist
+    flags, `READ_CHUNK`, `ERASE_STORAGE`; writes only on explicit request,
+    skipped when the content is identical, duration reported; flash access
+    with pico-sdk's RAM-resident routines and interrupts off, as QMK's
+    wear-leveling driver; host tests with a fake flash (`just fw-test`),
+    including power cuts at every point of a write;
+  - core: save, startup choice, erase and read back in `display::exchange`
+    and `display::client`, longer timeouts for flash writes, tests against
+    the fake firmware with transport faults, lost answers and unplugging;
+  - CLI: `display send --save [--slot N] [--keep-boot]`,
+    `display boot <slot|default|off>`, `display erase [--yes]`, storage in
+    `display info`;
+  - GUI: Send (preview) and Save as startup image, saved slots with
+    thumbnails read from the keyboard and the startup slot highlighted,
+    Use at startup, Restore default at startup and Erase (with
+    confirmation); storage badge in Devices.
 - **Display, phase 1a — live preview in RAM** (nothing is written to flash):
   - firmware module `keebscreen` 0.1.0 (`firmware/modules/keebscreen/`) for
     vial-qmk: `GET_INFO`, `WRITE_CHUNK` (CRC-16), `COMMIT` (CRC-32, show),

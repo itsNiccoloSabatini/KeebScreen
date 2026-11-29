@@ -1,22 +1,34 @@
-# KeebScreen raw HID protocol — draft v0.1
+# KeebScreen raw HID protocol — draft v0.2
 
-> **Status: draft, first implementation.** The `keebscreen` firmware module
-> 0.1.0 (`firmware/modules/keebscreen/`) and `keebscreen_core::display`
-> implement it with **RAM-only** storage: one slot holding one frame,
+> **Status: draft.** The `keebscreen` firmware module 0.2.0
+> (`firmware/modules/keebscreen/`) and `keebscreen_core::display` implement
+> it. On `khor_mtt`: 8 slots of one 128×32 frame, with flash storage
+> (capability bit 0). A board without a storage region gets one RAM slot and
 > capabilities `0`. Field layouts may change until protocol version 1.0;
 > after that, the rules in [Versioning](#versioning) apply.
 
 ## Overview
 
-| Host action      | Packets                                                          |
-| ---------------- | ---------------------------------------------------------------- |
-| read the module  | `GET_INFO`                                                       |
-| send a frame     | `WRITE_CHUNK` × n, then `COMMIT` with *show* (and no *persist*)  |
-| show it again    | `SET_MODE SLOT`                                                  |
-| reset to default | `SET_MODE FIRMWARE`: the keymap's own image (logo, placeholder…) |
-| blank            | `SET_MODE OFF`                                                   |
+| Host action             | Packets                                                          |
+| ----------------------- | ---------------------------------------------------------------- |
+| read the module         | `GET_INFO`                                                       |
+| preview a frame (RAM)   | `WRITE_CHUNK` × n, then `COMMIT` with *show*                     |
+| save it                 | `WRITE_CHUNK` × n, then `COMMIT` with *show* + *persist*         |
+| use it at power-up      | `SET_MODE SLOT` with *persist* (the slot must be saved)          |
+| show a slot again       | `SET_MODE SLOT`                                                  |
+| reset to default        | `SET_MODE FIRMWARE`: the keymap's own image (logo, placeholder…) |
+| default at power-up     | `SET_MODE FIRMWARE` with *persist* (saved slots are kept)        |
+| blank                   | `SET_MODE OFF`                                                   |
+| read a slot back        | `READ_CHUNK` × n (from RAM or from storage)                      |
+| erase every saved image | `ERASE_STORAGE`                                                  |
 
-After power-up the module is in mode `FIRMWARE` with every slot empty.
+After power-up the module loads every valid saved slot into RAM and shows
+the saved startup choice (mode `FIRMWARE` if there is none, or if what it
+points to doesn't validate). Without storage every slot starts empty.
+
+**The flash is only written on an explicit request**: `COMMIT` with
+*persist*, `SET_MODE` with *persist*, `ERASE_STORAGE`. A preview never
+touches it, and identical content is not rewritten.
 
 KeebScreen uses QMK's raw HID interface, the same one VIA and Vial use. Its
 messages are framed as VIA **custom value** commands on a dedicated channel,
@@ -72,9 +84,14 @@ Response payload:
 | 21..23 | `module_version`     | firmware module major, minor, patch                                                             |
 | 24     | `mode`               | current mode (see SET_MODE)                                                                     |
 | 25     | `active_slot`        | slot shown in `SLOT` mode                                                                       |
+| 26     | `boot_mode`          | startup mode stored in flash (`FIRMWARE` without a valid header or without storage)             |
+| 27     | `boot_slot`          | startup slot, for `boot_mode = SLOT`                                                            |
+| 28..29 | `stored_slots` (u16) | bit n set: slot n holds a valid saved frame (so `slot_count` ≤ 16 with storage)                 |
+| 30..31 | `last_write_ms`      | how long the last flash write since power-up blocked the keyboard, in ms; 0 if none             |
 
 Bytes 5–6 keep their meaning in every protocol version, so a host can always
-read the version before interpreting anything else.
+read the version before interpreting anything else. Bytes 26–31 are `0`
+without the storage capability.
 
 ### `0x02` WRITE_CHUNK (`via_cmd = 0x07`)
 
@@ -98,8 +115,10 @@ rewriting a chunk is idempotent.
 
 ### `0x03` COMMIT (`via_cmd = 0x07`)
 
-Validates the staging buffer and makes it the slot's content. If that slot is
-already on screen, the new content shows right away.
+Validates the staging buffer and makes it the slot's RAM content. If that
+slot is already on screen, the new content shows right away. With *persist*
+the slot is also saved to flash ([Storage format](#storage-format)); if the
+flash already holds exactly this frame in that slot, nothing is written.
 
 | Byte  | Field          | Notes                                                                                  |
 | ----- | -------------- | -------------------------------------------------------------------------------------- |
@@ -110,7 +129,21 @@ already on screen, the new content shows right away.
 
 Errors: `BAD_SLOT`, `BAD_LENGTH`, `CRC_MISMATCH` (whole-image check),
 `UNSUPPORTED` (persist requested but capability bit 0 is clear, or a flag bit
-the firmware doesn't know), `STORAGE_ERROR`, `BUSY`.
+the firmware doesn't know), `STORAGE_ERROR` (the frame read back from flash
+doesn't validate; the RAM copy is updated anyway and the slot counts as not
+saved), `BUSY` (reserved: the current firmware writes synchronously and never
+returns it).
+
+Response of a request with *persist* (also `SET_MODE` with *persist* and
+`ERASE_STORAGE`), the **write report**:
+
+| Byte   | Field      | Notes                                                      |
+| ------ | ---------- | ---------------------------------------------------------- |
+| 26     | `written`  | 1: flash written; 0: it already held this, nothing written |
+| 27..28 | `ms` (u16) | how long the keyboard was blocked by the write             |
+
+The firmware answers only once the write is over, so these requests take
+longer (one sector: tens of ms, see [Storage format](#storage-format)).
 
 Firmware refuses unknown flag bits instead of ignoring them, so a newer host
 never believes an option it relies on was applied.
@@ -122,20 +155,62 @@ never believes an option it relies on was applied.
 | 5    | `mode`           | `0x00` FIRMWARE: hand the display back to the keymap's own `oled_task_user()`. `0x01` OFF: blank. `0x02` SLOT: show `slot`. `0x03`–`0xFF` reserved (e.g. text). |
 | 6    | `slot`           | used by `SLOT`                                                                                                                                                  |
 | 7..8 | `frame_ms` (u16) | `SLOT` with several frames: delay between frames; 0 = show only the first. Ignored by firmware without the animations capability.                               |
-| 9    | `flags`          | bit 0: persist this mode across power cycles                                                                                                                    |
+| 9    | `flags`          | bit 0: persist: also store this mode (and slot) as the startup choice                                                                                           |
 
-Errors: `BAD_SLOT`, `EMPTY_SLOT` (`SLOT` for a slot nothing was committed to
-since power-up), `UNSUPPORTED` (unknown mode, persist without capability bit
-0, unknown flag bit), `STORAGE_ERROR`.
+Errors: `BAD_SLOT`, `EMPTY_SLOT` (`SLOT` for a slot with no RAM content; with
+*persist*, also a slot that isn't saved in flash), `UNSUPPORTED` (unknown
+mode, persist without capability bit 0, unknown flag bit), `STORAGE_ERROR`.
+On an error nothing changes, neither the screen nor the startup choice.
 
 `FIRMWARE` is the **reset**: the module clears the screen once and lets the
 keymap draw its default image again. Committed slots stay in RAM, so `SLOT`
-can show them again without re-uploading.
+can show them again without re-uploading. `FIRMWARE` with *persist* is
+"restore default at startup": saved slots are kept. With *persist* the
+response carries a write report (see COMMIT); storing `FIRMWARE` when there
+is no valid header writes nothing.
+
+### `0x05` READ_CHUNK (`via_cmd = 0x08`)
+
+Reads part of a slot back, e.g. for thumbnails of the saved images.
+
+| Byte | Field          | Notes                                                   |
+| ---- | -------------- | ------------------------------------------------------- |
+| 5    | `slot`         |                                                         |
+| 6..8 | `offset` (u24) | byte offset inside the slot                             |
+| 9    | `len`          | 1..=`max_chunk`                                         |
+| 10   | `source`       | `0x00`: the RAM copy (what `SLOT` shows); `0x01`: flash |
+
+Response: bytes 5–9 unchanged, then
+
+| Byte   | Field         | Notes                                      |
+| ------ | ------------- | ------------------------------------------ |
+| 10..11 | `crc16` (u16) | CRC-16/CCITT-FALSE of the `len` data bytes |
+| 12..31 | `data`        | `len` bytes, the rest zero                 |
+
+The response overwrites the request's `source` byte with the CRC. Errors:
+`BAD_SLOT`, `BAD_LENGTH`, `OUT_OF_RANGE`, `EMPTY_SLOT` (nothing in that
+source), `UNSUPPORTED` (unknown source, or flash without capability bit 0).
+A host that gets a CRC that doesn't match reads the chunk again.
+
+### `0x08` ERASE_STORAGE (`via_cmd = 0x07`)
+
+Erases the whole storage region: every saved slot and the startup choice.
+The keyboard starts with the keymap's default image from then on. The screen
+and the RAM copies don't change until the next mode change or power cycle.
+
+| Byte | Field | Notes                                                           |
+| ---- | ----- | --------------------------------------------------------------- |
+| 5..8 | `key` | `"ERAS"` (`45 52 41 53`), so a stray packet can't wipe anything |
+
+The header sector is erased first, then every slot sector that isn't
+already blank. Response: write report (see COMMIT). Errors: `UNSUPPORTED`
+(wrong key, or no capability bit 0), `STORAGE_ERROR` (a sector isn't blank
+afterwards).
 
 ### Reserved command IDs
 
-`0x05` READ_CHUNK, `0x06` TEXT, `0x07` BRIGHTNESS are reserved for later
-versions. `0x00` and `0x80`–`0xFF` are never assigned.
+`0x06` TEXT, `0x07` BRIGHTNESS are reserved for later versions. `0x00` and
+`0x80`–`0xFF` are never assigned.
 
 ## Status codes
 
@@ -147,10 +222,10 @@ versions. `0x00` and `0x80`–`0xFF` are never assigned.
 | `0x03` | `BAD_SLOT`        | `slot >= slot_count`                                               |
 | `0x04` | `OUT_OF_RANGE`    | offset/length outside the slot                                     |
 | `0x05` | `CRC_MISMATCH`    | chunk or image checksum wrong                                      |
-| `0x06` | `BUSY`            | storage write in progress, retry later                             |
+| `0x06` | `BUSY`            | storage write in progress, retry later (not returned by 0.2.0)     |
 | `0x07` | `UNSUPPORTED`     | valid request the firmware can't do (mode, flag, format)           |
-| `0x08` | `STORAGE_ERROR`   | non-volatile write failed                                          |
-| `0x09` | `EMPTY_SLOT`      | `SET_MODE SLOT` for a slot that holds nothing                      |
+| `0x08` | `STORAGE_ERROR`   | non-volatile write failed (read back doesn't validate)             |
+| `0x09` | `EMPTY_SLOT`      | the slot (or its saved copy) holds nothing                         |
 | `0xFF` | *pending*         | sent by the host; never returned by working firmware               |
 
 ## Frame data
@@ -174,6 +249,63 @@ no such board yet).
 driver doesn't compensate. The module reports `KEEBSCREEN_ROTATION`, 0 by
 default. TODO: fix the direction of a non-zero `rotation`; until then hosts
 refuse it.
+
+## Storage format
+
+Only on firmware with capability bit 0. The board reserves a flash region
+for KeebScreen alone (`KEEBSCREEN_STORAGE_OFFSET`, `KEEBSCREEN_STORAGE_SIZE`,
+4 KiB aligned; on `khor_mtt` `0x1F0000`, 36 KiB, see its README), away from
+the firmware image and from the wear-leveling area where Vial keeps the
+keymap. Each part has its own 4 KiB sector, so writing one never touches
+another:
+
+| Sector | Content                                                    |
+| ------ | ---------------------------------------------------------- |
+| 0      | header record (page 0)                                     |
+| 1 + n  | slot n: slot record (page 0), frame data from page 1 (256) |
+
+Records are 32 bytes, multi-byte fields little-endian, unused bytes zero:
+
+| Byte   | Header record         | Slot record              |
+| ------ | --------------------- | ------------------------ |
+| 0..3   | magic `"KSHD"`        | magic `"KSSL"`           |
+| 4      | format version (`1`)  | format version (`1`)     |
+| 5      | record size (`32`)    | record size (`32`)       |
+| 6..7   | `width` (u16)         | `width` (u16)            |
+| 8..9   | `height` (u16)        | `height` (u16)           |
+| 10     | `pixel_format`        | `pixel_format`           |
+| 11     | `slot_count`          | slot index               |
+| 12..13 | frame size (u16)      | frame size (u16)         |
+| 14     | startup mode          | 0                        |
+| 15     | startup slot          | 0                        |
+| 16..19 | 0                     | CRC-32 of the frame data |
+| 20..27 | 0                     | 0                        |
+| 28..31 | CRC-32 of bytes 0..27 | CRC-32 of bytes 0..27    |
+
+Rules that keep the display working whatever happens:
+
+- **Validation at power-up.** A record counts only if magic, format version,
+  record size, geometry (and `slot_count` or slot index) match this build and
+  both CRCs check. Anything else, including an erased (`0xFF`) region, is
+  ignored: the slot is empty, or the startup choice is `FIRMWARE`. A startup
+  `SLOT` whose slot doesn't validate also falls back to `FIRMWARE`.
+- **Data first, record last.** Saving a slot erases its sector, programs the
+  frame, then the record page. Changing the startup choice erases sector 0
+  and programs the header. A power cut at any point leaves a record that
+  doesn't validate (or the previous one, if the erase hadn't started): the
+  keyboard shows the default image or the previous one, never a broken one.
+- **Firmware updates.** Flashing a new build doesn't touch the region, and a
+  build with the same format version and geometry keeps using the saved
+  images. A different format or geometry ignores them (the next save
+  replaces them).
+- **Wear and latency.** Writes only happen on explicit requests and are
+  skipped when the flash already holds the same bytes. While a sector is
+  erased or programmed, interrupts are off: the keyboard doesn't scan keys
+  or serve USB. Datasheet figures for common 2 MB chips (e.g. W25Q16JV):
+  4 KiB erase 45 ms typical / 400 ms max, 256-byte page 0.4 ms / 3 ms. Saving
+  a slot is one erase plus three pages (~46 ms typical); "save as startup
+  image" is two such requests, with the keyboard running in between. The
+  actual time is reported in each write report and in `last_write_ms`.
 
 ## Checksums
 
@@ -250,32 +382,42 @@ Implemented in `keebscreen_core::display::exchange`, shared by every backend:
 
 - each request gets a new `seq`; a report is an answer only if VIA command
   (or `id_unhandled`), channel, command and `seq` match;
-- retried up to 5 times: no answer within 500 ms, status still `0xFF`
-  (Vial unlock in progress), `BUSY`, and `CRC_MISMATCH` on `WRITE_CHUNK`;
+- answer timeouts: 500 ms; 2 s for a request that writes one sector
+  (`COMMIT`/`SET_MODE` with *persist*); 10 s for `ERASE_STORAGE`;
+- retried up to 5 times: no answer in time, status still `0xFF` (Vial
+  unlock in progress), `BUSY`, `CRC_MISMATCH` on `WRITE_CHUNK`, and a
+  `READ_CHUNK` answer whose CRC doesn't match. Retrying a storage request is
+  safe: the firmware skips writes of identical content;
 - `CRC_MISMATCH` on `COMMIT` and every other error stop the operation;
 - `id_unhandled` in byte 0 means the module is not installed;
 - the host only talks to a module whose `proto_major.proto_minor` it knows
   (exactly, while the major is 0), with `pixel_format` 1 and `rotation` 0;
-- the persist flags are never set (phase 1a).
+- persist flags and `ERASE_STORAGE` are only sent on an explicit user action
+  ("Save as startup image", `display send --save`, `display boot`,
+  `display erase`); the app refuses them when capability bit 0 is clear.
 
 ## Example
 
-GET_INFO, `seq = 0x01`, on a hypothetical 128×32 panel with 4 slots of 2 KiB
-(module 0.1.0 on `khor_mtt` answers 1 slot of 512 bytes, capabilities 0):
+GET_INFO, `seq = 0x01`, on `khor_mtt` with module 0.2.0, showing slot 3,
+which is also the startup image; slots 0 and 3 are saved, the last write
+took 48 ms:
 
 ```text
 host → 08 4B 01 FF 01 00 00 … 00
-dev  → 08 4B 01 00 01 00 01 80 00 20 00 00 01 04 00 08 00 00 14 03 00 00 01 00 00 00 … 00
+dev  → 08 4B 01 00 01 00 02 80 00 20 00 00 01 08 00 02 00 00 14 01 00 00 02 00 02 03 02 03 09 00 30 00
 ```
 
 | Bytes | Value            | Meaning                                            |
 | ----- | ---------------- | -------------------------------------------------- |
 | 0–4   | `08 4B 01 00 01` | get_value, channel `K`, GET_INFO, status OK, seq 1 |
-| 5–6   | `00 01`          | protocol 0.1                                       |
+| 5–6   | `00 02`          | protocol 0.2                                       |
 | 7–10  | `80 00 20 00`    | 128 × 32                                           |
 | 11–12 | `00 01`          | rotation 0°, SSD1306 pages                         |
-| 13–17 | `04 00 08 00 00` | 4 slots of 2048 bytes                              |
+| 13–17 | `08 00 02 00 00` | 8 slots of 512 bytes                               |
 | 18    | `14`             | max chunk 20                                       |
-| 19–20 | `03 00`          | persistent storage + animations                    |
-| 21–23 | `00 01 00`       | module 0.1.0                                       |
-| 24–25 | `00 00`          | mode FIRMWARE, active slot 0                       |
+| 19–20 | `01 00`          | persistent storage                                 |
+| 21–23 | `00 02 00`       | module 0.2.0                                       |
+| 24–25 | `02 03`          | mode SLOT, active slot 3                           |
+| 26–27 | `02 03`          | at power-up: SLOT 3                                |
+| 28–29 | `09 00`          | slots 0 and 3 saved                                |
+| 30–31 | `30 00`          | last flash write: 48 ms                            |
