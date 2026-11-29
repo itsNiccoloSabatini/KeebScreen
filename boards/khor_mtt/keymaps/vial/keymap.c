@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 //
-// Parity keymap for the KHOR x MTT Macropad: same layer 0, layer count and
-// display behaviour as the stock firmware.
+// Keymap for the KHOR x MTT Macropad: same layer 0, layer count and default
+// display image as the stock firmware, plus the KeebScreen display module.
 
 #include QMK_KEYBOARD_H
+
+#ifdef KEEBSCREEN_ENABLE
+#    include "keebscreen.h"
+#endif
 
 // clang-format off
 const uint16_t PROGMEM keymaps[][MATRIX_ROWS][MATRIX_COLS] = {
@@ -45,6 +49,11 @@ oled_rotation_t oled_init_user(oled_rotation_t rotation) {
 }
 
 bool oled_task_user(void) {
+#    ifdef KEEBSCREEN_ENABLE
+    // A frame sent from KeebScreen replaces the default image until a reset
+    // or a reboot.
+    if (!keebscreen_oled_task()) return false;
+#    endif
 #    ifdef KEEBSCREEN_HAS_LOGO
     oled_write_raw_P(keebscreen_logo, sizeof(keebscreen_logo));
 #    else
