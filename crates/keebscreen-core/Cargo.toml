@@ -11,6 +11,9 @@ repository.workspace = true
 hidapi = ["dep:hidapi"]
 # Native USB backend for the RP2040 BOOTSEL bootloader (picoboot::native).
 picoboot = ["dep:nusb"]
+# Restoring flash images over PICOBOOT (erase/write). Kept separate so a
+# read-only build cannot write.
+picoboot-write = ["picoboot"]
 
 [dependencies]
 hidapi = { workspace = true, optional = true }

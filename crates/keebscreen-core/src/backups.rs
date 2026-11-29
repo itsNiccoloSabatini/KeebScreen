@@ -70,6 +70,28 @@ pub fn backup_path(root: &Path, ts: Timestamp, label: &str) -> PathBuf {
         ))
 }
 
+/// Label the GUI gives backups of an RP2040 in BOOTSEL: `rp2040_<serial>`,
+/// where the serial is the boot ROM's (the flash unique ID).
+#[must_use]
+pub fn rp2040_label(serial: Option<&str>) -> String {
+    serial.map_or_else(
+        || "rp2040".to_owned(),
+        |s| format!("rp2040_{}", sanitize_label(s)),
+    )
+}
+
+/// The board serial recorded in a backup file name (`…_rp2040_<serial>.bin`),
+/// if the name follows that pattern.
+#[must_use]
+pub fn serial_from_name(name: &str) -> Option<&str> {
+    let file = name.rsplit(['/', '\\']).next()?;
+    let stem = file
+        .strip_suffix(".bin")
+        .or_else(|| file.strip_suffix(".BIN"))?;
+    let (_, serial) = stem.rsplit_once("rp2040_")?;
+    (!serial.is_empty() && serial.chars().all(|c| c.is_ascii_alphanumeric())).then_some(serial)
+}
+
 /// Saves `data` as a new backup; never overwrites an existing file.
 pub fn save_backup(root: &Path, ts: Timestamp, label: &str, data: &[u8]) -> Result<PathBuf> {
     let path = backup_path(root, ts, label);
@@ -154,6 +176,20 @@ mod tests {
         let p = backup_path(Path::new("/b"), TS, "rp2040 E660/58");
         assert_eq!(p, Path::new("/b/2026-11-29/01-02-03_rp2040_E660_58.bin"));
         assert_eq!(sanitize_label(""), "flash");
+    }
+
+    #[test]
+    fn serials_in_names() {
+        assert_eq!(rp2040_label(Some("E0C9125B0D9B")), "rp2040_E0C9125B0D9B");
+        assert_eq!(rp2040_label(None), "rp2040");
+        assert_eq!(
+            serial_from_name("2026-11-29/01-37-02_rp2040_E0C9125B0D9B.bin"),
+            Some("E0C9125B0D9B")
+        );
+        assert_eq!(serial_from_name("01-37-02_rp2040.bin"), None);
+        assert_eq!(serial_from_name("khor_fw_full.bin"), None);
+        let path = backup_path(Path::new("b"), TS, &rp2040_label(Some("ABC123")));
+        assert_eq!(serial_from_name(&path.to_string_lossy()), Some("ABC123"));
     }
 
     #[test]

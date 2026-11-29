@@ -97,11 +97,14 @@ On the desktop every dump is also saved as
 `backups/YYYY-MM-DD/HH-MM-SS_rp2040_<serial>.bin` (the repo's git-ignored
 `backups/` with `just gui`; override with `KEEBSCREEN_BACKUPS`). The
 **Backups** list shows those and any other `.bin` in that folder, such as the
-original full backup: **Restore…** asks for confirmation, then erases and
-rewrites only the sectors the image covers, reads everything back to verify
-it and restarts the board. Restoring a full dump also brings back the keymap
-saved with VIA/Vial at that time. On Linux the user needs access to
-`2e8a:0003`, e.g.
+original full backup. **Restore…** first checks that the file is an RP2040
+image (boot2 CRC32) and warns if the serial in its name is not the connected
+board's; after confirmation it compares each sector the image covers, skips
+those already identical, erases, writes and reads back the others, then
+restarts the board. The write code is a separate module behind the
+`picoboot-write` feature, so the read path cannot erase anything. Restoring
+a full dump also brings back the keymap saved with VIA/Vial at that time. On
+Linux the user needs access to `2e8a:0003`, e.g.
 
 ```text
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", TAG+="uaccess"

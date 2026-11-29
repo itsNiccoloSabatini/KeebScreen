@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! RP2040 BOOTSEL bootloader (PICOBOOT): read, and restore whole images.
+//! RP2040 BOOTSEL bootloader (PICOBOOT), read side.
 //!
 //! In BOOTSEL mode the RP2040 boot ROM exposes a vendor USB interface with
 //! one bulk OUT and one bulk IN endpoint (RP2040 datasheet, section 2.8.5).
@@ -8,16 +8,21 @@
 //! zero-length "ack" packet in the opposite direction.
 //!
 //! Reading needs `EXCLUSIVE_ACCESS` (blocks mass-storage writes meanwhile),
-//! `EXIT_XIP` (lets the boot ROM issue plain flash reads) and `READ`.
-//! Restoring a backup adds `FLASH_ERASE`, `WRITE` and `REBOOT`; those are
-//! only used by [`usb::Picoboot::restore_flash`], after the user confirms.
-//! `EXEC` and `VECTORIZE_FLASH` are not encoded.
+//! `EXIT_XIP` (lets the boot ROM issue plain flash reads) and `READ`; this
+//! module and [`usb`] only encode those. Everything that changes the flash
+//! (`FLASH_ERASE`, `WRITE`, `REBOOT`) lives in [`write`] and, for USB, in
+//! `restore` behind the separate `picoboot-write` feature, so the read path
+//! has no way to build a write command. `EXEC` and `VECTORIZE_FLASH` are not
+//! encoded anywhere.
 //!
 //! Everything here is pure (no I/O) so it is tested without hardware; the
 //! USB driver lives in [`usb`] (feature `picoboot`).
 
+#[cfg(feature = "picoboot-write")]
+pub mod restore;
 #[cfg(feature = "picoboot")]
 pub mod usb;
+pub mod write;
 
 use crate::{Error, Result};
 
@@ -53,15 +58,9 @@ pub mod request {
 /// Command IDs. Bit 7 set means the data phase goes device → host.
 mod id {
     pub const EXCLUSIVE_ACCESS: u8 = 0x01;
-    pub const REBOOT: u8 = 0x02;
-    pub const FLASH_ERASE: u8 = 0x03;
     pub const READ: u8 = 0x84;
-    pub const WRITE: u8 = 0x05;
     pub const EXIT_XIP: u8 = 0x06;
 }
-
-/// Flash erase sector: `FLASH_ERASE` works on whole sectors.
-pub const FLASH_SECTOR: u32 = 4096;
 
 /// `EXCLUSIVE_ACCESS` argument.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -72,7 +71,8 @@ pub enum Exclusive {
     Yes = 1,
 }
 
-/// A read-side PICOBOOT command.
+/// A PICOBOOT command. Constructors here are read-side only; the write-side
+/// ones are in [`write`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Command {
     id: u8,
@@ -119,53 +119,6 @@ impl Command {
         }
     }
 
-    fn range(id: u8, addr: u32, len: u32, transfer_len: u32) -> Self {
-        let mut args = [0; 16];
-        args[..4].copy_from_slice(&addr.to_le_bytes());
-        args[4..8].copy_from_slice(&len.to_le_bytes());
-        Self {
-            id,
-            args,
-            args_len: 8,
-            transfer_len,
-        }
-    }
-
-    /// Erases `len` bytes at `addr`; both must be [`FLASH_SECTOR`]-aligned.
-    pub fn flash_erase(addr: u32, len: u32) -> Result<Self> {
-        if len == 0 || !addr.is_multiple_of(FLASH_SECTOR) || !len.is_multiple_of(FLASH_SECTOR) {
-            return Err(Error::InvalidOption(
-                "flash erase must cover whole 4 KiB sectors",
-            ));
-        }
-        Ok(Self::range(id::FLASH_ERASE, addr, len, 0))
-    }
-
-    /// Programs `len` bytes at `addr` (data follows on bulk OUT); both must be
-    /// [`FLASH_PAGE`]-aligned and the range must be erased first.
-    pub fn write(addr: u32, len: u32) -> Result<Self> {
-        if len == 0 || !addr.is_multiple_of(FLASH_PAGE) || !len.is_multiple_of(FLASH_PAGE) {
-            return Err(Error::InvalidOption(
-                "flash write must cover whole 256-byte pages",
-            ));
-        }
-        Ok(Self::range(id::WRITE, addr, len, len))
-    }
-
-    /// Reboots into the flashed firmware after `delay_ms` (PC/SP 0: normal boot).
-    #[must_use]
-    pub fn reboot(delay_ms: u32) -> Self {
-        let mut args = [0; 16];
-        args[8..12].copy_from_slice(&delay_ms.to_le_bytes());
-        Self {
-            id: id::REBOOT,
-            args,
-            args_len: 12,
-            transfer_len: 0,
-        }
-    }
-
-    /// Reads `len` bytes at absolute address `addr`.
     pub fn read(addr: u32, len: u32) -> Result<Self> {
         if len == 0 {
             return Err(Error::InvalidOption(
@@ -330,44 +283,6 @@ pub fn read_chunks(size: u32, chunk: u32) -> impl Iterator<Item = (u32, u32)> {
     })
 }
 
-/// One sector of a restore: erase it, then program `data` (if any).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SectorWrite {
-    /// Absolute sector address.
-    pub addr: u32,
-    /// Bytes to program from `addr`, padded with `0xFF` to whole pages.
-    /// `None` when the image is blank (all `0xFF`) there: erasing is enough.
-    pub data: Option<Vec<u8>>,
-}
-
-/// Splits a full-flash image (starting at [`FLASH_BASE`]) into sector
-/// erase + program steps. The last sector is padded with `0xFF`, which is
-/// what erased flash reads as, so nothing past the image changes.
-pub fn restore_plan(image: &[u8]) -> Result<Vec<SectorWrite>> {
-    if image.is_empty() || image.len() > FLASH_WINDOW as usize {
-        return Err(Error::InvalidOption(
-            "image must be between 1 byte and 16 MB",
-        ));
-    }
-    Ok(image
-        .chunks(FLASH_SECTOR as usize)
-        .zip((FLASH_BASE..).step_by(FLASH_SECTOR as usize))
-        .map(|(chunk, addr)| {
-            let data = if chunk.iter().all(|&b| b == 0xFF) {
-                None
-            } else {
-                let mut page_data = chunk.to_vec();
-                page_data.resize(
-                    chunk.len().div_ceil(FLASH_PAGE as usize) * FLASH_PAGE as usize,
-                    0xFF,
-                );
-                Some(page_data)
-            };
-            SectorWrite { addr, data }
-        })
-        .collect())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -402,54 +317,6 @@ mod tests {
         assert_eq!(p[8..10], [0x01, 1]);
         assert_eq!(p[16], 1);
         assert_eq!(excl.steps(), [Step::Command, Step::AckIn]);
-    }
-
-    #[test]
-    fn write_side_commands() {
-        let erase = Command::flash_erase(FLASH_BASE + 0x1000, 0x2000).unwrap();
-        let p = erase.encode(3);
-        assert_eq!(p[8..10], [0x03, 8]);
-        assert_eq!(&p[12..16], &[0, 0, 0, 0]);
-        assert_eq!(&p[16..24], &[0x00, 0x10, 0x00, 0x10, 0x00, 0x20, 0, 0]);
-        assert_eq!(erase.steps(), [Step::Command, Step::AckIn]);
-        assert!(Command::flash_erase(FLASH_BASE + 0x100, 0x1000).is_err());
-        assert!(Command::flash_erase(FLASH_BASE, 0x800).is_err());
-
-        let write = Command::write(FLASH_BASE + 0x100, 0x200).unwrap();
-        let p = write.encode(4);
-        assert_eq!(p[8..10], [0x05, 8]);
-        assert_eq!(&p[12..16], &[0x00, 0x02, 0, 0]);
-        assert_eq!(
-            write.steps(),
-            [Step::Command, Step::DataOut(0x200), Step::AckIn]
-        );
-        assert!(Command::write(FLASH_BASE + 1, 0x100).is_err());
-        assert!(Command::write(FLASH_BASE, 0x80).is_err());
-
-        let reboot = Command::reboot(500);
-        let p = reboot.encode(5);
-        assert_eq!(p[8..10], [0x02, 12]);
-        assert_eq!(&p[16..28], &[0, 0, 0, 0, 0, 0, 0, 0, 0xF4, 0x01, 0, 0]);
-        assert_eq!(reboot.steps(), [Step::Command, Step::AckIn]);
-    }
-
-    #[test]
-    fn restore_plan_pads_and_skips_blank_sectors() {
-        let mut image = vec![0xFF; 3 * 4096 + 10];
-        image[5] = 0x42;
-        image[3 * 4096] = 0x01;
-        let plan = restore_plan(&image).unwrap();
-        assert_eq!(plan.len(), 4);
-        assert_eq!(plan[0].addr, FLASH_BASE);
-        assert_eq!(plan[0].data.as_ref().map(Vec::len), Some(4096));
-        assert_eq!(plan[1].data, None);
-        assert_eq!(plan[2].data, None);
-        let last = plan[3].data.as_ref().unwrap();
-        assert_eq!(plan[3].addr, FLASH_BASE + 3 * 4096);
-        assert_eq!(last.len(), 256);
-        assert_eq!(last[0], 0x01);
-        assert!(last[10..].iter().all(|&b| b == 0xFF));
-        assert!(restore_plan(&[]).is_err());
     }
 
     #[test]

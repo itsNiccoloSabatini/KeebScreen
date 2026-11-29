@@ -33,6 +33,8 @@ enum JobDone {
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Restored {
         name: String,
+        written: u32,
+        skipped: u32,
     },
 }
 
@@ -89,9 +91,15 @@ impl BootselPanel {
                     self.dump = Some(bytes);
                     (Tone::Good, text)
                 }
-                Ok(JobDone::Restored { name }) => (
+                Ok(JobDone::Restored {
+                    name,
+                    written,
+                    skipped,
+                }) => (
                     Tone::Good,
-                    format!("Restored and verified {name}. The board is restarting its firmware."),
+                    format!(
+                        "Restored {name}: {written} sectors rewritten and verified, {skipped} already identical. The board is restarting its firmware."
+                    ),
                 ),
                 Err(e) => (Tone::Warn, e),
             });
@@ -239,7 +247,13 @@ impl BootselPanel {
     fn backups_ui(&mut self, ui: &mut Ui) {
         ui.add_space(12.0);
         let target = self.devices.first().cloned();
-        match self.store.ui(ui, !self.busy && target.is_some()) {
+        let target_serial = target
+            .as_ref()
+            .and_then(|t| t.serial_number().map(str::to_owned));
+        match self
+            .store
+            .ui(ui, !self.busy && target.is_some(), target_serial.as_deref())
+        {
             Some(store::Action::Open(file)) => self.to_explorer = Some(file),
             Some(store::Action::Restore { name, image }) => {
                 if let Some(info) = target {
@@ -287,12 +301,6 @@ pub fn size_label(bytes: usize) -> String {
     }
 }
 
-/// Backup label for a board: its boot ROM serial (the flash unique ID).
-fn board_label(info: &DeviceInfo) -> String {
-    info.serial_number()
-        .map_or_else(|| "rp2040".to_owned(), |s| format!("rp2040_{s}"))
-}
-
 /// Reads the whole flash in the background.
 async fn run_dump(
     info: DeviceInfo,
@@ -300,7 +308,7 @@ async fn run_dump(
     progress: Progress,
     ctx: egui::Context,
 ) -> JobResult {
-    let label = board_label(&info);
+    let label = keebscreen_core::backups::rp2040_label(info.serial_number());
     let mut picoboot = Picoboot::open(&info).await.map_err(|e| e.to_string())?;
     let bytes = picoboot
         .dump_flash(size, |done, total| {
@@ -312,7 +320,7 @@ async fn run_dump(
     Ok(JobDone::Dumped { bytes, label })
 }
 
-/// Writes `image`, verifies it, then reboots the board into it.
+/// Restores `image` (skipping identical sectors), then reboots the board.
 #[cfg(not(target_arch = "wasm32"))]
 async fn run_restore(
     info: DeviceInfo,
@@ -321,24 +329,22 @@ async fn run_restore(
     progress: Progress,
     ctx: egui::Context,
 ) -> JobResult {
-    use keebscreen_core::picoboot::usb::{REBOOT_DELAY_MS, RestorePhase};
+    use keebscreen_core::picoboot::restore::{REBOOT_DELAY_MS, reboot, restore_flash};
     let mut picoboot = Picoboot::open(&info).await.map_err(|e| e.to_string())?;
-    picoboot
-        .restore_flash(&image, |phase, done, total| {
-            let label = match phase {
-                RestorePhase::Writing => "Writing",
-                RestorePhase::Verifying => "Verifying",
-            };
-            progress.put((label, done, total));
-            ctx.request_repaint();
-        })
-        .await
-        .map_err(|e| e.to_string())?;
-    picoboot
-        .reboot(REBOOT_DELAY_MS)
+    let report = restore_flash(&mut picoboot, &image, |done, total| {
+        progress.put(("Restoring", done, total));
+        ctx.request_repaint();
+    })
+    .await
+    .map_err(|e| e.to_string())?;
+    reboot(&mut picoboot, REBOOT_DELAY_MS)
         .await
         .map_err(|e| format!("restored and verified, but the reboot failed: {e}"))?;
-    Ok(JobDone::Restored { name })
+    Ok(JobDone::Restored {
+        name,
+        written: report.written,
+        skipped: report.skipped,
+    })
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -350,7 +356,10 @@ mod store {
 
     use chrono::{Datelike as _, Local, Timelike as _};
     use egui::{RichText, Ui};
-    use keebscreen_core::backups::{BackupEntry, Timestamp, list_backups, save_backup};
+    use keebscreen_core::backups::{
+        BackupEntry, Timestamp, list_backups, save_backup, serial_from_name,
+    };
+    use keebscreen_core::picoboot::write::check_rp2040_image;
 
     use super::size_label;
     use crate::platform::LoadedFile;
@@ -365,7 +374,25 @@ mod store {
         entries: Vec<BackupEntry>,
         loaded: bool,
         error: Option<String>,
-        confirm: Option<BackupEntry>,
+        confirm: Option<Pending>,
+    }
+
+    /// A restore waiting for confirmation: the file is read and checked as
+    /// soon as the user clicks Restore, so problems show in the dialog.
+    struct Pending {
+        entry: BackupEntry,
+        image: Result<Vec<u8>, String>,
+    }
+
+    impl Pending {
+        fn new(entry: BackupEntry) -> Self {
+            let image = StoreUi::read(&entry).and_then(|image| {
+                check_rp2040_image(&image)
+                    .map(|()| image)
+                    .map_err(|e| e.to_string())
+            });
+            Self { entry, image }
+        }
     }
 
     pub fn root() -> PathBuf {
@@ -408,7 +435,12 @@ mod store {
         }
 
         /// The list, plus the restore confirmation dialog.
-        pub fn ui(&mut self, ui: &mut Ui, can_restore: bool) -> Option<Action> {
+        pub fn ui(
+            &mut self,
+            ui: &mut Ui,
+            can_restore: bool,
+            target_serial: Option<&str>,
+        ) -> Option<Action> {
             if !self.loaded {
                 self.reload();
             }
@@ -461,23 +493,23 @@ mod store {
                             .add_enabled(can_restore, egui::Button::new("⟲ Restore…").small())
                             .clicked()
                         {
-                            self.confirm = Some(entry.clone());
+                            self.confirm = Some(Pending::new(entry.clone()));
                         }
                         ui.end_row();
                     }
                 });
-            if let Some(entry) = self.confirm.clone() {
-                match confirm_dialog(ui, &entry) {
+            if let Some(pending) = &self.confirm {
+                match confirm_dialog(ui, pending, target_serial) {
                     Some(true) => {
-                        self.confirm = None;
-                        match Self::read(&entry) {
-                            Ok(image) => {
-                                action = Some(Action::Restore {
-                                    name: entry.relative.clone(),
-                                    image,
-                                });
-                            }
-                            Err(e) => self.error = Some(e),
+                        if let Some(Pending {
+                            entry,
+                            image: Ok(image),
+                        }) = self.confirm.take()
+                        {
+                            action = Some(Action::Restore {
+                                name: entry.relative,
+                                image,
+                            });
                         }
                     }
                     Some(false) => self.confirm = None,
@@ -489,26 +521,74 @@ mod store {
     }
 
     /// `Some(true)` to restore, `Some(false)` to cancel, `None` while open.
-    fn confirm_dialog(ui: &Ui, entry: &BackupEntry) -> Option<bool> {
+    fn confirm_dialog(ui: &Ui, pending: &Pending, target_serial: Option<&str>) -> Option<bool> {
+        let entry = &pending.entry;
         let mut choice = None;
         let modal = egui::Modal::new(egui::Id::unique("restore-confirm")).show(ui.ctx(), |ui| {
-            ui.set_max_width(440.0);
+            ui.set_max_width(460.0);
             ui.heading("Restore this backup?");
             ui.add_space(6.0);
             ui.monospace(&entry.relative);
             ui.add_space(6.0);
+            let warn = ui.visuals().warn_fg_color;
+            let error = ui.visuals().error_fg_color;
+            match (serial_from_name(&entry.relative), target_serial) {
+                (Some(from), Some(to)) if from.eq_ignore_ascii_case(to) => {
+                    ui.label(format!("✔ Taken from this board (serial {to})."));
+                }
+                (Some(from), Some(to)) => {
+                    ui.colored_label(
+                        error,
+                        RichText::new(format!(
+                            concat!(
+                                "⚠ This backup comes from ANOTHER board (serial {}); the ",
+                                "connected board is {}. Only continue if you really mean to ",
+                                "copy that board's flash onto this one.",
+                            ),
+                            from, to
+                        ))
+                        .strong(),
+                    );
+                }
+                (None, _) => {
+                    ui.colored_label(
+                        warn,
+                        "⚠ The file name doesn't say which board this backup came from.",
+                    );
+                }
+                (Some(_), None) => {
+                    ui.colored_label(
+                        warn,
+                        "⚠ The connected board reports no serial: can't check it matches.",
+                    );
+                }
+            }
+            let valid = match &pending.image {
+                Ok(_) => {
+                    ui.label("✔ Valid RP2040 image (boot2 CRC32 OK).");
+                    true
+                }
+                Err(e) => {
+                    ui.colored_label(error, format!("✖ Can't restore this file: {e}"));
+                    false
+                }
+            };
+            ui.add_space(6.0);
             let size = size_label(usize::try_from(entry.size).unwrap_or(usize::MAX));
             ui.label(format!(
                 concat!(
-                    "This erases and rewrites the first {} of the board's flash: firmware and ",
-                    "the keymap saved with VIA/Vial. Flash past that is not touched. Everything ",
-                    "written is read back and checked, then the board restarts.",
+                    "The first {} of the board's flash will match this file: firmware and the ",
+                    "keymap saved with VIA/Vial. Sectors that already match are skipped; the ",
+                    "others are erased, written and read back. Then the board restarts.",
                 ),
                 size
             ));
             ui.add_space(10.0);
             ui.horizontal(|ui| {
-                if ui.button("⟲ Restore").clicked() {
+                if ui
+                    .add_enabled(valid, egui::Button::new("⟲ Restore"))
+                    .clicked()
+                {
                     choice = Some(true);
                 }
                 if ui.button("Cancel").clicked() {

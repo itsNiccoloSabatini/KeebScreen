@@ -25,7 +25,9 @@ First development snapshot. Nothing talks to a keyboard yet.
     mode (native and WebUSB), opened straight in the firmware explorer;
     on the desktop, dumps are kept as dated backups
     (`backups/YYYY-MM-DD/HH-MM-SS_*.bin`) that can be restored to the board
-    after a confirmation, with read-back verification;
+    after a confirmation that checks the boot2 CRC32 and warns when the
+    backup's serial is another board's; identical sectors are skipped and
+    rewritten ones read back;
   - Image: open or drag & drop, resize, dithering, inversion, rotation, live
     pixel-perfect OLED preview with zoom and grid, export to `.bin`, `.png`
     and QMK C header;
@@ -39,8 +41,9 @@ First development snapshot. Nothing talks to a keyboard yet.
   PNG and C header export; raw HID transport with an optional hidapi
   backend; read-only probes (VIA protocol version, Vial keyboard ID, display
   `GET_INFO`) and capability detection; PICOBOOT client for the RP2040
-  boot ROM (flash size detection, read, full-image restore with erase,
-  write, read-back verify and reboot) over nusb natively and WebUSB in the
+  boot ROM (flash size detection, read; full-image restore with boot2 CRC32
+  check, identical-sector skipping, per-sector read-back and reboot, in a
+  separate module behind the `picoboot-write` feature) over nusb natively and WebUSB in the
   browser; dated backup store.
 - **Reverse-engineering tools** (`tools/re/`): find `pin_t` arrays and
   literal references, decompress the Vial definition and decode keymaps in
