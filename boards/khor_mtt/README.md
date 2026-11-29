@@ -175,7 +175,7 @@ with QMK's font. The header is git-ignored: the stock logo is a trademark.
 | Vial JSON VID/PID   | `0x6F6A` / `0x5344` (mismatched) | `0xFEED` / `0x0001`, same as the USB descriptor                     |
 | Vial features       | TODO: not analysed               | vial-qmk defaults (QMK settings, tap dance, combos, key overrides…) |
 | Logo                | built in                         | only if `logo_private.h` exists, otherwise placeholder              |
-| KeebScreen module   | —                                | live display preview over raw HID (RAM only), see below             |
+| KeebScreen module   | —                                | display preview over raw HID, startup images in flash, see below    |
 
 Same as stock: USB `feed:0001` (existing udev rules keep working), USB
 strings "Khor" / "MoreThanChristmas" (the Vial definition keeps the name
@@ -193,23 +193,63 @@ defaults above. The old keymap is still in your full backup.
 The `vial` keymap includes the [`keebscreen` module](../../firmware/modules/keebscreen/README.md)
 (`rules.mk` includes `keebscreen.mk`, `oled_task_user()` calls
 `keebscreen_oled_task()` first). It answers `GET_INFO` with 128×32,
-rotation 0 (QMK's `OLED_ROTATION_180` is compensated by the driver), one
-512-byte slot, capabilities 0. Frames sent from KeebScreen replace the logo
-until **Reset to default** or a reboot; nothing is written to flash.
+rotation 0 (QMK's `OLED_ROTATION_180` is compensated by the driver), 8 slots
+of 512 bytes, persistent storage. A frame that is only *sent* replaces the
+logo until **Reset to default** or a power cycle; a *saved* one stays in
+flash and can be the startup image.
 
-Test procedure after flashing a new build:
+#### Flash layout
 
-1. Hold BOOTSEL while plugging USB in, then `just flash`.
-2. The logo (or the placeholder) appears at boot, as before.
-3. Vial still works: the GUI's Devices section shows `VIA v9`, `Vial v6`
-   and now `KeebScreen v0.1.0 · 128×32`; the Vial GUI opens the keymap.
-4. `keebscreen display info` (or `cargo run -p keebscreen-cli -- display info`):
-   module 0.1.0, protocol 0.1, 128×32, 1 × 512 bytes, RAM only, mode FIRMWARE.
-5. `keebscreen display send some.png --dither atkinson`: the image shows.
-6. GUI: Image → open a picture at 128×32 → **Send to display**; Display →
-   preview, **Send to display**, **Reset to default**.
-7. `keebscreen display reset`: the logo is back. Unplug and replug after a
-   send: the logo is back too.
+| Range (flash offset)  | Size    | Content                                        |
+| --------------------- | ------- | ---------------------------------------------- |
+| `0x000000`–`0x00C3AB` | ~49 KiB | firmware image (boot2, code, initialised data) |
+| …                     | free    |                                                |
+| `0x1F0000`–`0x1F0FFF` | 4 KiB   | KeebScreen header (startup choice)             |
+| `0x1F1000`–`0x1F8FFF` | 32 KiB  | KeebScreen slots 0–7, one sector each          |
+| `0x1F9000`–`0x1FDFFF` | 20 KiB  | free (gap)                                     |
+| `0x1FE000`–`0x1FFFFF` | 8 KiB   | wear-leveling EEPROM: Vial keymap and settings |
+
+`KEEBSCREEN_STORAGE_OFFSET 0x1F0000` and `KEEBSCREEN_STORAGE_SIZE 0x9000`
+are set in `config.h`. Checked on the build: `__flash_binary_end` is
+`0x1000C3AC` (`arm-none-eabi-nm`; `arm-none-eabi-size`: text 50092, data
+included), so the region starts ~1.9 MiB after the image; the wear-leveling
+base comes from `wear_leveling_rp2040_flash_config.h` (2 MiB − 8 KiB, as
+`PICO_FLASH_SIZE_BYTES` is 2 MiB) and a `_Static_assert` stops the build if
+the two overlap. `picotool load` only writes the sectors the UF2 covers, so
+flashing a new build keeps the saved images (TODO: confirm on the device,
+step 8 below), while `just restore` of a full backup replaces them.
+
+Saving a slot erases one sector: the keyboard is frozen for one sector erase
+(datasheet: 45 ms typical, 400 ms max on a W25Q16JV; the flash chip on this
+board is TODO, not identified). `display info` shows the measured time.
+
+#### Test procedure
+
+Rule 1 of `CLAUDE.md` applies: the first save from the running firmware
+needs the maintainer's OK.
+
+1. Back up first: Devices → Bootloader (BOOTSEL mode) → dump, or `just backup`.
+2. Hold BOOTSEL while plugging USB in, then `just flash`. The logo (or the
+   placeholder) appears at boot; Devices shows `VIA v9`, `Vial v6`,
+   `KeebScreen v0.2.0 · 128×32` and `saved 0/8 slots`.
+3. Send and save: GUI Image → open a picture → Display → **Save as startup
+   image** (or `keebscreen display send pic.png --save --slot 0`). The status
+   line reports "flash written, keyboard busy N ms"; `display info` shows
+   slot 0 saved, at startup slot 0, last write N ms.
+4. Unplug and replug: the saved image shows instead of the logo. The slot
+   list shows its thumbnail, read from the keyboard, marked "startup".
+5. Typing while saving: open a text editor, keep typing on the macropad and
+   save a few times (different images, so the flash is really written): no
+   key lost or stuck.
+6. Vial: the Vial GUI still opens the keymap; change a key and save it
+   there, replug: the image is still there; save another image, replug: the
+   Vial change is still there.
+7. **Restore default at startup** (or `keebscreen display boot default`),
+   replug: the logo is back; the saved slots are still listed. Optionally
+   `keebscreen display erase`: no saved slot left.
+8. Save an image again, rebuild (`just fw`) and flash the new build: after
+   boot the saved image is still shown (the Vial keymap resets, as with any
+   new build).
 
 ### Static check of the build
 
@@ -232,7 +272,7 @@ array directly followed by the row array, like the stock image at `0x9988`.
 ```text
 khor_mtt/
 ├─ keyboard.json      # RP2040, matrix pins, COL2ROW, USB feed:0001, LAYOUT 3x4
-├─ config.h           # I2C1 on GP2/GP3, OLED 128x32 @ 0x3C, 4 layers
+├─ config.h           # I2C1 on GP2/GP3, OLED 128x32 @ 0x3C, 4 layers, KeebScreen storage
 ├─ halconf.h          # HAL_USE_I2C
 ├─ mcuconf.h          # RP_I2C_USE_I2C1
 └─ keymaps/vial/
