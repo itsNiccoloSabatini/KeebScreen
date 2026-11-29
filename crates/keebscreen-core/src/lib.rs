@@ -13,6 +13,7 @@ mod error;
 pub mod export;
 mod font;
 mod frame;
+pub mod picoboot;
 pub mod ssd1306;
 pub mod transport;
 pub mod via;

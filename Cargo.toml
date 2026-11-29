@@ -23,6 +23,7 @@ image = { version = "0.25", default-features = false, features = [
   "bmp",
 ] }
 hidapi = "2.6"
+nusb = "0.2"
 thiserror = "2"
 
 [workspace.lints.rust]

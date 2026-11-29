@@ -9,9 +9,12 @@ repository.workspace = true
 [features]
 # Native raw HID backend (transport::native). Not available on wasm.
 hidapi = ["dep:hidapi"]
+# Native USB backend for the RP2040 BOOTSEL bootloader (picoboot::native).
+picoboot = ["dep:nusb"]
 
 [dependencies]
 hidapi = { workspace = true, optional = true }
+nusb = { workspace = true, optional = true }
 image.workspace = true
 thiserror.workspace = true
 

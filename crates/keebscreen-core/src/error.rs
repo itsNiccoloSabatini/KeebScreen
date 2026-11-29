@@ -35,6 +35,9 @@ pub enum Error {
     #[error("HID error: {0}")]
     Hid(String),
 
+    #[error("USB error: {0}")]
+    Usb(String),
+
     #[error("image error: {0}")]
     Image(String),
 }
