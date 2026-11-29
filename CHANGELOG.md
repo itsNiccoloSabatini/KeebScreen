@@ -22,8 +22,10 @@ First development snapshot. Nothing talks to a keyboard yet.
   - Devices: raw HID discovery by usage page `0xFF60` / usage `0x61`
     (hidapi natively, WebHID in the browser) with VIA, Vial and KeebScreen
     badges from read-only probes; flash dump of RP2040 boards in BOOTSEL
-    mode (read commands only, native and WebUSB), opened straight in the
-    firmware explorer;
+    mode (native and WebUSB), opened straight in the firmware explorer;
+    on the desktop, dumps are kept as dated backups
+    (`backups/YYYY-MM-DD/HH-MM-SS_*.bin`) that can be restored to the board
+    after a confirmation, with read-back verification;
   - Image: open or drag & drop, resize, dithering, inversion, rotation, live
     pixel-perfect OLED preview with zoom and grid, export to `.bin`, `.png`
     and QMK C header;
@@ -36,9 +38,10 @@ First development snapshot. Nothing talks to a keyboard yet.
   page encoding/decoding, image conversion and dithering, dump rendering,
   PNG and C header export; raw HID transport with an optional hidapi
   backend; read-only probes (VIA protocol version, Vial keyboard ID, display
-  `GET_INFO`) and capability detection; read-only PICOBOOT client for the
-  RP2040 boot ROM (`EXCLUSIVE_ACCESS`, `EXIT_XIP`, `READ`) with flash size
-  detection, over nusb natively and WebUSB in the browser.
+  `GET_INFO`) and capability detection; PICOBOOT client for the RP2040
+  boot ROM (flash size detection, read, full-image restore with erase,
+  write, read-back verify and reboot) over nusb natively and WebUSB in the
+  browser; dated backup store.
 - **Reverse-engineering tools** (`tools/re/`): find `pin_t` arrays and
   literal references, decompress the Vial definition and decode keymaps in
   RP2040 firmware dumps.

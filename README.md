@@ -15,7 +15,8 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 ## Status
 
 🚧 **Early work in progress** (`0.1.0-alpha.1`). The app can detect
-keyboards but doesn't change anything on them yet. What exists today:
+keyboards, and back up and restore the flash of RP2040 boards; it doesn't
+upload images or change keymaps yet. What exists today:
 
 - a desktop and web **GUI** (`keebscreen-gui`): device detection with
   VIA/Vial/KeebScreen badges, image conversion with a live OLED preview, and
@@ -69,13 +70,13 @@ for what is known and what still needs verifying.
 <!-- TODO: replace with real screenshots -->
 > 📷 *Screenshots coming soon: Devices, Image, Firmware explorer.*
 
-| Section           | What it does                                                                                                                              |
-| ----------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed` |
-| Bootloader        | in Devices: reads the whole flash of an RP2040 in BOOTSEL mode (read commands only) and opens it in the Firmware explorer                 |
-| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header            |
-| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`               |
-| Display, Keymap   | shown but disabled until the firmware module (Display) and phase 2 of the roadmap (Keymap) exist                                          |
+| Section           | What it does                                                                                                                               |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed`  |
+| Bootloader        | in Devices: dumps the flash of an RP2040 in BOOTSEL mode into dated backups, opens them in the explorer, restores one with read-back check |
+| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header             |
+| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`                |
+| Display, Keymap   | shown but disabled until the firmware module (Display) and phase 2 of the roadmap (Keymap) exist                                           |
 
 ```sh
 just gui                # native app (Linux, Windows, macOS)
@@ -90,8 +91,17 @@ native-only.
 
 To read a board's firmware from the app, put it in BOOTSEL mode (usually:
 hold the BOOTSEL button while plugging in USB), press **Refresh** in Devices
-(in the browser: **Connect BOOTSEL…**, WebUSB) and **Dump flash**. On Linux
-the user needs access to `2e8a:0003`, e.g.
+(in the browser: **Connect BOOTSEL…**, WebUSB) and **Dump flash**.
+
+On the desktop every dump is also saved as
+`backups/YYYY-MM-DD/HH-MM-SS_rp2040_<serial>.bin` (the repo's git-ignored
+`backups/` with `just gui`; override with `KEEBSCREEN_BACKUPS`). The
+**Backups** list shows those and any other `.bin` in that folder, such as the
+original full backup: **Restore…** asks for confirmation, then erases and
+rewrites only the sectors the image covers, reads everything back to verify
+it and restarts the board. Restoring a full dump also brings back the keymap
+saved with VIA/Vial at that time. On Linux the user needs access to
+`2e8a:0003`, e.g.
 
 ```text
 SUBSYSTEM=="usb", ATTRS{idVendor}=="2e8a", ATTRS{idProduct}=="0003", TAG+="uaccess"
