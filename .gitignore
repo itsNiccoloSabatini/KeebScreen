@@ -22,3 +22,5 @@ dist/
 
 # Local rules for AI assistants (not part of the repo)
 /CLAUDE.md
+# Host test binaries (make)
+/firmware/modules/keebscreen/tests/build/

@@ -9,7 +9,9 @@
 KEEBSCREEN_DIR := $(patsubst %/,%,$(dir $(lastword $(MAKEFILE_LIST))))
 
 VPATH += $(KEEBSCREEN_DIR)
-SRC += keebscreen.c
+SRC += keebscreen.c keebscreen_storage.c
+# Compiles to nothing unless the board sets KEEBSCREEN_STORAGE_OFFSET (RP2040).
+SRC += keebscreen_flash_rp2040.c
 
 # vial-qmk (VIA protocol 9) forwards 0x07/0x08 packets to raw_hid_receive_kb()
 # only with this defined. Note: it also stops via.c from enabling its own

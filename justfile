@@ -12,7 +12,7 @@ cli := "cargo run --quiet --release -p keebscreen-cli --"
 default: check
 
 # Run linters and tests. Better to be done before commit
-check: spell lint test
+check: spell lint test fw-test
     @ echo -n "Ready to commit! "
     @ echo -n "🎆🎇🎉🎊🚀🎯🏅🥂🍾🍻" | grep -o . | shuf -n1
 
@@ -60,6 +60,10 @@ link:
 # Build the Vial firmware for <board>.
 fw: link
     make -C {{qmk_dir}} {{board}}:{{keymap}}
+
+# Run the firmware module's host tests (fake OLED + fake flash, no hardware).
+fw-test:
+    make -C firmware/modules/keebscreen/tests
 
 # Turn a 512-byte SSD1306 logo (from your own backup) into the git-ignored logo_private.h.
 logo src="assets/private/khor_fw_full_0x9712_w128.bin":

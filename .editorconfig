@@ -22,3 +22,7 @@ indent_size = unset
 # Written by git
 [.gitmodules]
 indent_style = tab
+
+# make requires tabs in recipes
+[{Makefile,*.mk}]
+indent_style = tab

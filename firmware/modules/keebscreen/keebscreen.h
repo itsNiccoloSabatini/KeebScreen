@@ -3,8 +3,10 @@
 // KeebScreen firmware module: receives display frames over raw HID and draws
 // them on a monochrome QMK OLED. Protocol: docs/protocol.md.
 //
-// Phase 1a: frames live in RAM only. Nothing is ever written to flash or
-// EEPROM; after a reboot the display shows the keymap's default image again.
+// Frames live in RAM; with a storage region (KEEBSCREEN_STORAGE_OFFSET/SIZE,
+// see README.md) the host can also save them to flash and pick the image
+// shown at startup. The flash is only written on an explicit save request,
+// never on a preview, and never in the EEPROM/wear-leveling area.
 
 #pragma once
 
@@ -13,11 +15,11 @@
 
 // Protocol version reported by GET_INFO (draft while the major is 0).
 #define KEEBSCREEN_PROTO_MAJOR 0
-#define KEEBSCREEN_PROTO_MINOR 1
+#define KEEBSCREEN_PROTO_MINOR 2
 
 // Version of this firmware module.
 #define KEEBSCREEN_VERSION_MAJOR 0
-#define KEEBSCREEN_VERSION_MINOR 1
+#define KEEBSCREEN_VERSION_MINOR 2
 #define KEEBSCREEN_VERSION_PATCH 0
 
 // VIA value ID that carries KeebScreen packets ('K').
