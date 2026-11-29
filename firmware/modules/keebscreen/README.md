@@ -91,12 +91,12 @@ Check the image size after building with
 - `SET_MODE FIRMWARE` (reset): the screen is cleared once and the keymap
   draws its default image again. The frame stays in RAM.
 - Layer images: whenever the highest active layer
-  (`get_highest_layer(layer_state | default_layer_state)`) changes, the
-  module shows the slot mapped to that layer; a layer without a slot shows
-  what the mode says (the startup choice, or the last Send/Reset). An
+  (`get_highest_layer(layer_state | default_layer_state)`, so a `DF(n)`
+  default layer counts) changes, the module shows the slot mapped to that
+  layer. Layer 0, and any layer without a slot, shows the **base image**:
+  the startup choice (`SET_MODE` *persist*), or the last Send/Reset. An
   explicit mode change (Send, Show, Reset) wins until the next layer change.
-  Layer 0's slot is the base layer's image, so it is also shown at
-  power-up, in place of the startup image. The map covers layers 0–15.
+  The map covers layers 1–15; layer 0 has no entry of its own.
 - Every mode change wakes the panel (`oled_on()`) if `OLED_TIMEOUT` blanked
   it.
 - `SET_LAYER_MAP` without *persist* changes the map in RAM only; with it,

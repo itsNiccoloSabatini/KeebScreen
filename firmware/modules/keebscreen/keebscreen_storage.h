@@ -22,7 +22,8 @@
 // Version of the on-flash format. Records with another version are ignored.
 #define KS_STORAGE_FORMAT 1
 
-// Layers the layer map covers (0..15) and its "no slot" entry.
+// Entries of the layer map (layers 0..15; layer 0 never has a slot: it
+// shows the base image, i.e. the startup choice) and its "no slot" value.
 #define KS_LAYER_MAP_SIZE 16
 #define KS_NO_SLOT 0xFF
 

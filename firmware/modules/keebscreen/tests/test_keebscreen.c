@@ -615,18 +615,29 @@ static void test_layer_images(void) {
     CHECK_EQ(layer_slot_of(0, NULL), NONE);
     hold_layer(0);
     CHECK(shown() == NULL);
+    // Layer 0 has no slot of its own: it shows the base image, which is
+    // the startup choice.
+    CHECK_EQ(set_layer(0, 1, PERSIST), KS_OUT_OF_RANGE);
+    CHECK_EQ(set_mode(SLOT, 1, PERSIST), KS_OK);
+    CHECK(shows(a));
     // The layer in use changes at once.
-    CHECK_EQ(set_layer(0, 1, PERSIST), KS_OK);
-    CHECK(shows(a));
-    // Same map again: nothing written.
-    CHECK_EQ(set_layer(0, 1, PERSIST), KS_OK);
-    CHECK(!written());
-    // Layer 0's image is the base layer's: shown at power-up too.
-    power_cycle();
-    CHECK(shows(a));
     hold_layer(1);
     CHECK(shows(b));
-    hold_layer(3); // no image: what SET_MODE/startup chose (the default)
+    CHECK_EQ(set_layer(1, 1, PERSIST), KS_OK);
+    CHECK(shows(a));
+    CHECK_EQ(set_layer(1, 2, PERSIST), KS_OK);
+    CHECK(shows(b));
+    // Same map again: nothing written.
+    CHECK_EQ(set_layer(1, 2, PERSIST), KS_OK);
+    CHECK(!written());
+    hold_layer(0);
+    power_cycle();
+    CHECK(shows(a)); // base image at power-up
+    hold_layer(1);
+    CHECK(shows(b));
+    hold_layer(3); // no slot: the base image
+    CHECK(shows(a));
+    CHECK_EQ(set_mode(FIRMWARE, 0, PERSIST), KS_OK);
     CHECK(shown() == NULL);
     CHECK_EQ(set_layer(1, NONE, PERSIST), KS_OK);
     CHECK(written());
@@ -643,9 +654,10 @@ static void test_layer_errors(void) {
     uint8_t f[FRAME];
     frame_pattern(f, 32);
     CHECK_EQ(set_layer(16, 0, 0), KS_OUT_OF_RANGE);
-    CHECK_EQ(set_layer(0, 8, 0), KS_BAD_SLOT);
-    CHECK_EQ(set_layer(0, 0, 0), KS_EMPTY_SLOT);      // nothing in slot 0
-    CHECK_EQ(set_layer(0, 0, 0x80), KS_UNSUPPORTED);  // unknown flag
+    CHECK_EQ(set_layer(0, NONE, 0), KS_OUT_OF_RANGE); // layer 0: the base image
+    CHECK_EQ(set_layer(1, 8, 0), KS_BAD_SLOT);
+    CHECK_EQ(set_layer(1, 0, 0), KS_EMPTY_SLOT);      // nothing in slot 0
+    CHECK_EQ(set_layer(1, 0, 0x80), KS_UNSUPPORTED);  // unknown flag
     CHECK_EQ(upload(0, f, 0), KS_OK);                  // in RAM only
     CHECK_EQ(set_layer(1, 0, PERSIST), KS_EMPTY_SLOT); // must be saved to persist
     CHECK_EQ(layer_slot_of(1, NULL), NONE);            // nothing changed
@@ -714,6 +726,39 @@ static void test_layer_map_and_boot_are_independent(void) {
             break;
         }
     }
+}
+
+// A DF(n) default layer counts: the highest of layer_state |
+// default_layer_state decides.
+static void test_default_layer(void) {
+    fresh();
+    uint8_t base[FRAME], two[FRAME], three[FRAME];
+    frame_pattern(base, 42);
+    frame_pattern(two, 43);
+    frame_pattern(three, 44);
+    save_as_boot(0, base);
+    CHECK_EQ(upload(2, two, PERSIST), KS_OK);
+    CHECK_EQ(upload(3, three, PERSIST), KS_OK);
+    CHECK_EQ(set_layer(2, 2, PERSIST), KS_OK);
+    CHECK(shows(base));
+    default_layer_state = 1u << 2; // DF(2)
+    CHECK(shows(two));
+    uint8_t active = 0;
+    layer_slot_of(2, &active);
+    CHECK_EQ(active, 2);
+    hold_layer(1); // MO(1) is below the default layer 2: still layer 2
+    CHECK(shows(two));
+    hold_layer(4); // MO(4), no slot: the base image
+    CHECK(shows(base));
+    CHECK_EQ(set_layer(4, 3, PERSIST), KS_OK);
+    CHECK(shows(three));
+    hold_layer(0);
+    CHECK(shows(two));
+    // At power-up with DF(2) as default layer, layer 2's image shows.
+    power_cycle();
+    CHECK(shows(two));
+    default_layer_state = 1; // DF(0)
+    CHECK(shows(base));
 }
 
 static void test_corrupted_layer_map(void) {
@@ -846,6 +891,7 @@ int main(void) {
     test_layer_errors();
     test_explicit_mode_wins_over_layer();
     test_layer_map_and_boot_are_independent();
+    test_default_layer();
     test_corrupted_layer_map();
     test_power_loss_while_setting_layer_map();
     test_erase_clears_layer_map();

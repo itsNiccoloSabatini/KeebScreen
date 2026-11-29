@@ -126,7 +126,8 @@ static void load_layers(void) {
     memset(layer_map, KS_NO_SLOT, sizeof(layer_map));
     if (!record_ok(r, layers_magic) || r[11] != geo.slot_count) return;
     uint16_t mask = get_u16(&r[14]);
-    for (uint8_t l = 0; l < KS_LAYER_MAP_SIZE; l++) {
+    // Layer 0 never has a slot (it shows the base image): its entry is ignored.
+    for (uint8_t l = 1; l < KS_LAYER_MAP_SIZE; l++) {
         uint8_t slot = (r[16 + l / 2] >> (4 * (l % 2))) & 0x0F;
         if ((mask & (1u << l)) && slot < geo.slot_count) layer_map[l] = slot;
     }
@@ -302,6 +303,7 @@ uint8_t ks_storage_set_layer_map(const uint8_t *map, ks_write_result_t *result) 
     if (!available) return KS_UNSUPPORTED;
     for (uint8_t l = 0; l < KS_LAYER_MAP_SIZE; l++) {
         if (map[l] == KS_NO_SLOT) continue;
+        if (l == 0) return KS_OUT_OF_RANGE;
         if (map[l] >= geo.slot_count) return KS_BAD_SLOT;
         if (!(stored & (1u << map[l]))) return KS_EMPTY_SLOT;
     }

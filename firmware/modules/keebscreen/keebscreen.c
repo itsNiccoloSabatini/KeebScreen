@@ -105,7 +105,8 @@ static bool    slot_valid[KS_SLOT_COUNT];
 // What SET_MODE/COMMIT/the startup choice asked for.
 static uint8_t mode        = KS_MODE_FIRMWARE;
 static uint8_t active_slot = 0;
-// Slot of each layer (KS_NO_SLOT: none), loaded from storage at power-up.
+// Slot of layers 1..15 (KS_NO_SLOT: none; layer 0 never has one, it shows
+// the base image), loaded from storage at power-up.
 static uint8_t layer_map[KS_LAYER_MAP_SIZE];
 // Highest active layer at the last OLED task (0xFF: not seen yet).
 static uint8_t last_layer = 0xFF;
@@ -381,7 +382,8 @@ static uint8_t handle_set_layer_map(uint8_t *p) {
     uint8_t flags = p[2];
     uint8_t known = storage_available() ? KS_SET_LAYER_PERSIST : 0;
     if (flags & ~known) return KS_UNSUPPORTED;
-    if (layer >= KS_LAYER_MAP_SIZE) return KS_OUT_OF_RANGE;
+    // Layer 0 shows the base image: the startup choice (SET_MODE persist).
+    if (layer == 0 || layer >= KS_LAYER_MAP_SIZE) return KS_OUT_OF_RANGE;
     if (slot != KS_NO_SLOT) {
         if (slot >= KS_SLOT_COUNT) return KS_BAD_SLOT;
         if (!slot_valid[slot]) return KS_EMPTY_SLOT;
@@ -446,11 +448,13 @@ bool keebscreen_raw_hid_receive(uint8_t *data, uint8_t length) {
 
 bool keebscreen_oled_task(void) {
     ensure_init();
-    // A new highest layer brings its image (or, without one, `mode` again).
+    // A new highest layer (layer_state | default_layer_state, so DF(n)
+    // counts) brings its image; layer 0 or a layer without a slot shows the
+    // base image (`mode`: the startup choice or the last Send/Reset).
     uint8_t layer = highest_layer();
     if (layer != last_layer) {
         last_layer = layer;
-        layer_slot = layer < KS_LAYER_MAP_SIZE ? layer_map[layer] : KS_NO_SLOT;
+        layer_slot = layer > 0 && layer < KS_LAYER_MAP_SIZE ? layer_map[layer] : KS_NO_SLOT;
     }
     uint8_t show_mode = mode, show_slot = active_slot;
     uint8_t ls = effective_layer_slot();
