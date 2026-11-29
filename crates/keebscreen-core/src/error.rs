@@ -43,6 +43,21 @@ pub enum Error {
 
     #[error("image error: {0}")]
     Image(String),
+
+    #[error("no answer from the keyboard")]
+    Timeout,
+
+    #[error("the KeebScreen firmware module is not installed on this keyboard")]
+    DisplayNotInstalled,
+
+    #[error("display {command} failed: {status}")]
+    DisplayStatus {
+        command: &'static str,
+        status: crate::display::StatusCode,
+    },
+
+    #[error("unsupported display: {0}")]
+    DisplayUnsupported(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

@@ -6,6 +6,7 @@
 //! Nothing in this crate is specific to a particular keyboard.
 
 pub mod backups;
+pub mod checksum;
 pub mod convert;
 pub mod device;
 pub mod display;
