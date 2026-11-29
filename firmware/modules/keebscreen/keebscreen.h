@@ -5,7 +5,8 @@
 //
 // Frames live in RAM; with a storage region (KEEBSCREEN_STORAGE_OFFSET/SIZE,
 // see README.md) the host can also save them to flash and pick the image
-// shown at startup. The flash is only written on an explicit save request,
+// shown at startup, and give each layer its own image (shown while it is the
+// highest active layer). The flash is only written on an explicit save request,
 // never on a preview, and never in the EEPROM/wear-leveling area.
 
 #pragma once
@@ -15,11 +16,11 @@
 
 // Protocol version reported by GET_INFO (draft while the major is 0).
 #define KEEBSCREEN_PROTO_MAJOR 0
-#define KEEBSCREEN_PROTO_MINOR 2
+#define KEEBSCREEN_PROTO_MINOR 3
 
 // Version of this firmware module.
 #define KEEBSCREEN_VERSION_MAJOR 0
-#define KEEBSCREEN_VERSION_MINOR 2
+#define KEEBSCREEN_VERSION_MINOR 3
 #define KEEBSCREEN_VERSION_PATCH 0
 
 // VIA value ID that carries KeebScreen packets ('K').

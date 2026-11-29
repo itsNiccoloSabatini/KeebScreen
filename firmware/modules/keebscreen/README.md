@@ -5,11 +5,12 @@ frames over raw HID (see [`docs/protocol.md`](../../../docs/protocol.md)) and
 draws them on a monochrome OLED driven by QMK's `oled_driver`
 (SSD1306/SH1106).
 
-**Status: 0.2.0, phase 1b — startup image saved in flash.** `GET_INFO`,
-chunked upload with CRC-16 per chunk and CRC-32 per image, show, reset to
-the keymap's default image, blank, read back (`READ_CHUNK`). With a storage
-region (RP2040): frames saved to flash, the startup image, erase. Without
-one: a single RAM slot, nothing is ever written to flash. The EEPROM
+**Status: 0.3.0, phase 2 — an image per layer.** `GET_INFO`, chunked
+upload with CRC-16 per chunk and CRC-32 per image, show, reset to the
+keymap's default image, blank, read back (`READ_CHUNK`), a layer → slot map
+(`GET_LAYER_MAP`/`SET_LAYER_MAP`). With a storage region (RP2040): frames
+saved to flash, the startup image, the layer map, erase. Without one: a
+single RAM slot and a RAM layer map, nothing is ever written to flash. The EEPROM
 (Vial's keymap) is never touched.
 
 ## Requirements
@@ -89,8 +90,18 @@ Check the image size after building with
   blocks) and the keymap's drawing code doesn't run.
 - `SET_MODE FIRMWARE` (reset): the screen is cleared once and the keymap
   draws its default image again. The frame stays in RAM.
+- Layer images: whenever the highest active layer
+  (`get_highest_layer(layer_state | default_layer_state)`) changes, the
+  module shows the slot mapped to that layer; a layer without a slot shows
+  what the mode says (the startup choice, or the last Send/Reset). An
+  explicit mode change (Send, Show, Reset) wins until the next layer change.
+  Layer 0's slot is the base layer's image, so it is also shown at
+  power-up, in place of the startup image. The map covers layers 0–15.
 - Every mode change wakes the panel (`oled_on()`) if `OLED_TIMEOUT` blanked
   it.
+- `SET_LAYER_MAP` without *persist* changes the map in RAM only; with it,
+  only that layer's entry is saved (the header sector is rewritten with the
+  startup choice and the map).
 - *Persist* flags save to flash (format in the protocol's "Storage format")
   only on that explicit request, never on a preview; identical content is not
   rewritten. Without storage they are answered with `UNSUPPORTED`.
@@ -119,8 +130,10 @@ bits, power can fail after any byte), with and without storage, under ASan
 and UBSan: protocol errors, preview without flash writes, save and read
 back, identical saves skipped, corrupted data/records/header, other format
 versions or geometry, blank and garbage regions, power cuts at every point
-of a save, a startup change and an erase, worn-out flash, and a region that
-can't be used.
+of a save, a startup change, a layer-map change and an erase, worn-out
+flash, a region that can't be used; layer changes with and without a slot,
+an explicit mode over a layer image, a corrupted or foreign layer map, a
+mapped slot that got corrupted, and a region written by module 0.2.
 
 ## Rules for this directory
 

@@ -11,6 +11,7 @@
 #include "fake_flash.h"
 #include "keebscreen.h"
 #include "keebscreen_internal.h"
+#include "quantum.h"
 #include "via.h"
 
 void keebscreen_test_reboot(void);
@@ -31,6 +32,23 @@ void oled_set_cursor(uint8_t col, uint8_t line) {
 }
 void oled_write_raw(const char *data, uint16_t size) {
     memcpy(&screen[cursor], data, size);
+}
+
+// ---- fake layers (QMK action_layer) -------------------------------------------
+
+layer_state_t layer_state;
+layer_state_t default_layer_state = 1;
+
+uint8_t get_highest_layer(layer_state_t state) {
+    for (int l = 31; l > 0; l--) {
+        if (state & (1u << l)) return (uint8_t)l;
+    }
+    return 0;
+}
+
+// MO(layer) held (or released with 0).
+static __attribute__((unused)) void hold_layer(uint8_t layer) {
+    layer_state = layer ? 1u << layer : 0;
 }
 
 // What the user sees: the module's frame, or NULL when the keymap draws its
@@ -56,7 +74,8 @@ static int checks;
 
 // ---- protocol helpers --------------------------------------------------------
 
-enum { GET_INFO = 1, WRITE_CHUNK = 2, COMMIT = 3, SET_MODE = 4, READ_CHUNK = 5, ERASE_STORAGE = 8 };
+enum { GET_INFO = 1, WRITE_CHUNK = 2, COMMIT = 3, SET_MODE = 4, READ_CHUNK = 5, ERASE_STORAGE = 8, GET_LAYER_MAP = 9, SET_LAYER_MAP = 10 };
+enum { NONE = 0xFF };
 enum { PERSIST = 1, SHOW = 2 };
 enum { FIRMWARE = 0, OFF = 1, SLOT = 2 };
 
@@ -75,7 +94,7 @@ static uint16_t u16(const uint8_t *p) {
 
 // Sends `report` (bytes 5.. already filled) and returns the status.
 static uint8_t send(uint8_t cmd) {
-    report[0] = cmd == GET_INFO || cmd == READ_CHUNK ? id_lighting_get_value : id_lighting_set_value;
+    report[0] = cmd == GET_INFO || cmd == READ_CHUNK || cmd == GET_LAYER_MAP ? id_lighting_get_value : id_lighting_set_value;
     report[1] = KEEBSCREEN_VIA_CHANNEL;
     report[2] = cmd;
     report[3] = 0xFF;
@@ -126,6 +145,23 @@ static uint8_t set_mode(uint8_t mode, uint8_t slot, uint8_t flags) {
     return send(SET_MODE);
 }
 
+static uint8_t set_layer(uint8_t layer, uint8_t slot, uint8_t flags) {
+    clear();
+    report[5] = layer;
+    report[6] = slot;
+    report[7] = flags;
+    return send(SET_LAYER_MAP);
+}
+
+// GET_LAYER_MAP: slot of `layer` (NONE), and the active layer in *active.
+static __attribute__((unused)) uint8_t layer_slot_of(uint8_t layer, uint8_t *active) {
+    clear();
+    CHECK_EQ(send(GET_LAYER_MAP), KS_OK);
+    CHECK_EQ(report[5], 16);
+    if (active) *active = report[6];
+    return report[8 + layer];
+}
+
 static uint8_t erase_storage(const char *key) {
     clear();
     memcpy(&report[5], key, 4);
@@ -167,6 +203,7 @@ static __attribute__((unused)) void power_cycle(void) {
 static void fresh(void) {
     fake_flash_reset();
     keebscreen_test_reboot();
+    hold_layer(0);
 }
 
 // ---- tests: protocol (both builds) --------------------------------------------
@@ -233,9 +270,9 @@ static void test_info(void) {
     fresh();
     CHECK_EQ(get_info(), KS_OK);
     CHECK_EQ(report[5], 0);
-    CHECK_EQ(report[6], 2);        // protocol 0.2
+    CHECK_EQ(report[6], 3);        // protocol 0.3
     CHECK_EQ(report[13], 8);       // slots
-    CHECK_EQ(u16(&report[19]), 1); // persistent storage
+    CHECK_EQ(u16(&report[19]), 5); // persistent storage, layer images
     CHECK_EQ(report[26], FIRMWARE);
     CHECK_EQ(u16(&report[28]), 0);
     CHECK_EQ(u16(&report[30]), 0);
@@ -527,7 +564,7 @@ static void test_storage_failures(void) {
     fake_init_ok = false;
     keebscreen_test_reboot();
     CHECK_EQ(get_info(), KS_OK);
-    CHECK_EQ(u16(&report[19]), 0); // no storage capability
+    CHECK_EQ(u16(&report[19]), 4); // no storage capability (layer images in RAM)
     CHECK_EQ(upload(0, f, PERSIST), KS_UNSUPPORTED);
     CHECK_EQ(set_mode(FIRMWARE, 0, PERSIST), KS_UNSUPPORTED);
     CHECK_EQ(erase_storage("ERAS"), KS_UNSUPPORTED);
@@ -550,6 +587,216 @@ static void test_firmware_update_keeps_images(void) {
     CHECK(memcmp(before, fake_flash, sizeof(before)) == 0);
 }
 
+// ---- tests: layer images -------------------------------------------------------
+
+static bool shows(const uint8_t *f) {
+    const uint8_t *s = shown();
+    return s && memcmp(s, f, FRAME) == 0;
+}
+
+static void test_layer_images(void) {
+    fresh();
+    uint8_t a[FRAME], b[FRAME];
+    frame_pattern(a, 30);
+    frame_pattern(b, 31);
+    CHECK_EQ(upload(1, a, PERSIST), KS_OK);
+    CHECK_EQ(upload(2, b, PERSIST), KS_OK);
+    unsigned erases = fake_erases;
+    CHECK_EQ(set_layer(1, 2, PERSIST), KS_OK);
+    CHECK(written());
+    CHECK_EQ(fake_erases - erases, 1); // the header sector only
+    CHECK(shown() == NULL);            // layer 0: the default image
+    hold_layer(1);
+    CHECK(shows(b));
+    uint8_t active = 0;
+    CHECK_EQ(layer_slot_of(1, &active), 2);
+    CHECK_EQ(active, 1);
+    CHECK_EQ(report[7], 2); // shown because of the layer
+    CHECK_EQ(layer_slot_of(0, NULL), NONE);
+    hold_layer(0);
+    CHECK(shown() == NULL);
+    // The layer in use changes at once.
+    CHECK_EQ(set_layer(0, 1, PERSIST), KS_OK);
+    CHECK(shows(a));
+    // Same map again: nothing written.
+    CHECK_EQ(set_layer(0, 1, PERSIST), KS_OK);
+    CHECK(!written());
+    // Layer 0's image is the base layer's: shown at power-up too.
+    power_cycle();
+    CHECK(shows(a));
+    hold_layer(1);
+    CHECK(shows(b));
+    hold_layer(3); // no image: what SET_MODE/startup chose (the default)
+    CHECK(shown() == NULL);
+    CHECK_EQ(set_layer(1, NONE, PERSIST), KS_OK);
+    CHECK(written());
+    power_cycle();
+    hold_layer(1);
+    CHECK(shown() == NULL);
+    // Layers past the map have no image.
+    hold_layer(20);
+    CHECK(shown() == NULL);
+}
+
+static void test_layer_errors(void) {
+    fresh();
+    uint8_t f[FRAME];
+    frame_pattern(f, 32);
+    CHECK_EQ(set_layer(16, 0, 0), KS_OUT_OF_RANGE);
+    CHECK_EQ(set_layer(0, 8, 0), KS_BAD_SLOT);
+    CHECK_EQ(set_layer(0, 0, 0), KS_EMPTY_SLOT);      // nothing in slot 0
+    CHECK_EQ(set_layer(0, 0, 0x80), KS_UNSUPPORTED);  // unknown flag
+    CHECK_EQ(upload(0, f, 0), KS_OK);                  // in RAM only
+    CHECK_EQ(set_layer(1, 0, PERSIST), KS_EMPTY_SLOT); // must be saved to persist
+    CHECK_EQ(layer_slot_of(1, NULL), NONE);            // nothing changed
+    CHECK_EQ(fake_erases + fake_programs, 0);
+    // Without persist the map is RAM only, like a preview.
+    CHECK_EQ(set_layer(1, 0, 0), KS_OK);
+    hold_layer(1);
+    CHECK(shows(f));
+    CHECK_EQ(fake_erases + fake_programs, 0);
+    power_cycle();
+    hold_layer(1);
+    CHECK(shown() == NULL);
+}
+
+static void test_explicit_mode_wins_over_layer(void) {
+    fresh();
+    uint8_t a[FRAME], p[FRAME];
+    frame_pattern(a, 33);
+    frame_pattern(p, 34);
+    CHECK_EQ(upload(0, a, PERSIST), KS_OK);
+    CHECK_EQ(set_layer(1, 0, PERSIST), KS_OK);
+    hold_layer(1);
+    CHECK(shows(a));
+    // A preview sent while on layer 1 is shown...
+    CHECK_EQ(upload(3, p, SHOW), KS_OK);
+    CHECK(shows(p));
+    // ...and stays the base image on layers without one.
+    hold_layer(0);
+    CHECK(shows(p));
+    hold_layer(1);
+    CHECK(shows(a));
+    // Reset to default only lasts until the next layer change.
+    CHECK_EQ(set_mode(FIRMWARE, 0, 0), KS_OK);
+    CHECK(shown() == NULL);
+    hold_layer(0);
+    CHECK(shown() == NULL); // the OLED task sees layer 0...
+    hold_layer(1);
+    CHECK(shows(a)); // ...then layer 1 again
+}
+
+static void test_layer_map_and_boot_are_independent(void) {
+    fresh();
+    uint8_t a[FRAME], b[FRAME];
+    frame_pattern(a, 35);
+    frame_pattern(b, 36);
+    save_as_boot(0, a);
+    CHECK_EQ(upload(1, b, PERSIST), KS_OK);
+    CHECK_EQ(set_layer(2, 1, PERSIST), KS_OK);
+    CHECK_EQ(set_mode(SLOT, 0, PERSIST), KS_OK); // unchanged
+    CHECK(!written());
+    CHECK_EQ(set_mode(FIRMWARE, 0, PERSIST), KS_OK); // restore default at startup
+    CHECK(written());
+    power_cycle();
+    CHECK(shown() == NULL);
+    hold_layer(2);
+    CHECK(shows(b)); // the layer map survived
+    CHECK_EQ(set_layer(2, NONE, PERSIST), KS_OK);
+    CHECK_EQ(set_mode(SLOT, 0, PERSIST), KS_OK);
+    power_cycle();
+    CHECK(shows(a)); // the startup choice survived
+    // Without a layer map the header sector's page 1 stays blank: a region
+    // written by module 0.2 looks exactly like this.
+    for (int i = 256; i < 512; i++) {
+        if (fake_flash[i] != 0xFF) {
+            CHECK(!"page 1 not blank");
+            break;
+        }
+    }
+}
+
+static void test_corrupted_layer_map(void) {
+    uint8_t a[FRAME], b[FRAME];
+    frame_pattern(a, 37);
+    frame_pattern(b, 38);
+    // A flipped bit: the map is ignored, the startup choice is kept.
+    fresh();
+    save_as_boot(0, a);
+    CHECK_EQ(upload(1, b, PERSIST), KS_OK);
+    CHECK_EQ(set_layer(1, 1, PERSIST), KS_OK);
+    fake_flash[256 + 16] ^= 0x01;
+    power_cycle();
+    CHECK(shows(a));
+    hold_layer(1);
+    CHECK(shows(a));
+    CHECK_EQ(layer_slot_of(1, NULL), NONE);
+    // Another format version or slot count (another build): ignored too.
+    for (int byte = 4; byte <= 11; byte += 7) {
+        fresh();
+        CHECK_EQ(upload(1, b, PERSIST), KS_OK);
+        CHECK_EQ(set_layer(1, 1, PERSIST), KS_OK);
+        uint8_t *r = &fake_flash[256];
+        r[byte] += 1;
+        uint32_t c = ks_crc32_iso_hdlc(r, 28);
+        for (int i = 0; i < 4; i++)
+            r[28 + i] = (c >> (8 * i)) & 0xFF;
+        power_cycle();
+        hold_layer(1);
+        CHECK(shown() == NULL);
+    }
+    // The slot a layer points to got corrupted: the layer shows the base image.
+    fresh();
+    CHECK_EQ(upload(1, b, PERSIST), KS_OK);
+    CHECK_EQ(set_layer(1, 1, PERSIST), KS_OK);
+    fake_flash[2 * 4096 + 256 + 7] ^= 0x40;
+    power_cycle();
+    hold_layer(1);
+    CHECK(shown() == NULL);
+}
+
+static void test_power_loss_while_setting_layer_map(void) {
+    uint8_t a[FRAME], b[FRAME];
+    frame_pattern(a, 39);
+    frame_pattern(b, 40);
+    for (long budget = 0; budget <= 4096 + 2 * 256 + 8; budget += 11) {
+        fresh();
+        save_as_boot(0, a);
+        CHECK_EQ(upload(1, b, PERSIST), KS_OK);
+        fake_power_budget = budget;
+        set_layer(1, 1, PERSIST);
+        hold_layer(0);
+        power_cycle();
+        // At power-up: the old startup image or the default, never garbage.
+        CHECK(outcome(a, NULL) >= 0);
+        hold_layer(1);
+        int o = outcome(a, b);
+        CHECK(o >= 0);
+        // Storage is usable again.
+        CHECK_EQ(set_layer(1, 1, PERSIST), KS_OK);
+        CHECK_EQ(set_mode(SLOT, 0, PERSIST), KS_OK);
+        hold_layer(0);
+        power_cycle();
+        CHECK(shows(a));
+        hold_layer(1);
+        CHECK(shows(b));
+        hold_layer(0);
+    }
+}
+
+static void test_erase_clears_layer_map(void) {
+    fresh();
+    uint8_t a[FRAME];
+    frame_pattern(a, 41);
+    CHECK_EQ(upload(0, a, PERSIST), KS_OK);
+    CHECK_EQ(set_layer(1, 0, PERSIST), KS_OK);
+    CHECK_EQ(erase_storage("ERAS"), KS_OK);
+    power_cycle();
+    hold_layer(1);
+    CHECK(shown() == NULL);
+    CHECK_EQ(layer_slot_of(1, NULL), NONE);
+}
+
 #else
 
 static void test_ram_only(void) {
@@ -558,12 +805,18 @@ static void test_ram_only(void) {
     frame_pattern(f, 20);
     CHECK_EQ(get_info(), KS_OK);
     CHECK_EQ(report[13], 1);
-    CHECK_EQ(u16(&report[19]), 0);
+    CHECK_EQ(u16(&report[19]), 4);
     CHECK_EQ(upload(0, f, PERSIST), KS_UNSUPPORTED);
     CHECK_EQ(upload(0, f, SHOW), KS_OK);
     CHECK_EQ(set_mode(SLOT, 0, PERSIST), KS_UNSUPPORTED);
     CHECK_EQ(read_slot(0, 1, f), KS_UNSUPPORTED);
     CHECK_EQ(erase_storage("ERAS"), KS_UNSUPPORTED);
+    // Layer images work in RAM.
+    CHECK_EQ(set_layer(1, 0, PERSIST), KS_UNSUPPORTED);
+    CHECK_EQ(set_layer(1, 0, 0), KS_OK);
+    layer_state = 1u << 1;
+    CHECK(shown() && memcmp(shown(), f, FRAME) == 0);
+    layer_state = 0;
 }
 
 #endif
@@ -589,6 +842,13 @@ int main(void) {
     test_boot_off_and_default();
     test_storage_failures();
     test_firmware_update_keeps_images();
+    test_layer_images();
+    test_layer_errors();
+    test_explicit_mode_wins_over_layer();
+    test_layer_map_and_boot_are_independent();
+    test_corrupted_layer_map();
+    test_power_loss_while_setting_layer_map();
+    test_erase_clears_layer_map();
     const char *variant = "storage";
 #else
     test_ram_only();

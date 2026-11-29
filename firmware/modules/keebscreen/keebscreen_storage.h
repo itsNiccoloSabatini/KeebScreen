@@ -7,6 +7,7 @@
 // Region layout, one 4 KiB sector each:
 //
 //     sector 0        header: format version, frame geometry, startup mode/slot
+//                     (page 0); layer map: slot shown on each layer (page 1)
 //     sector 1 + n    slot n: slot record (page 0) + one frame (from page 1)
 //
 // Every record carries a CRC-32 and is programmed *after* the data it
@@ -20,6 +21,10 @@
 
 // Version of the on-flash format. Records with another version are ignored.
 #define KS_STORAGE_FORMAT 1
+
+// Layers the layer map covers (0..15) and its "no slot" entry.
+#define KS_LAYER_MAP_SIZE 16
+#define KS_NO_SLOT 0xFF
 
 // What a storage write did.
 typedef struct {
@@ -55,8 +60,16 @@ uint8_t ks_storage_boot_slot(void);
 // Stores `frame` (frame_size bytes, in RAM) in `slot`. Returns a KS_* status.
 uint8_t ks_storage_save_slot(uint8_t slot, const uint8_t *frame, ks_write_result_t *result);
 
-// Stores the startup mode/slot. SLOT needs a stored slot.
+// Stores the startup mode/slot. SLOT needs a stored slot. Rewrites the
+// header sector, keeping the layer map.
 uint8_t ks_storage_set_boot(uint8_t mode, uint8_t slot, ks_write_result_t *result);
+
+// The stored layer map: KS_LAYER_MAP_SIZE entries, a slot or KS_NO_SLOT.
+const uint8_t *ks_storage_layer_map(void);
+
+// Stores the layer map (KS_LAYER_MAP_SIZE entries); every slot it names must
+// be stored. Rewrites the header sector, keeping the startup choice.
+uint8_t ks_storage_set_layer_map(const uint8_t *map, ks_write_result_t *result);
 
 // Erases the whole region (header first). Startup goes back to FIRMWARE.
 uint8_t ks_storage_erase(ks_write_result_t *result);

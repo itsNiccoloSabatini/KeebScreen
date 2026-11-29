@@ -13,6 +13,7 @@
 
 static const uint8_t header_magic[4] = {'K', 'S', 'H', 'D'};
 static const uint8_t slot_magic[4]   = {'K', 'S', 'S', 'L'};
+static const uint8_t layers_magic[4] = {'K', 'S', 'L', 'Y'};
 
 static bool          available;
 static uint32_t      region;
@@ -20,6 +21,7 @@ static ks_geometry_t geo;
 static uint16_t      stored;
 static uint8_t       boot_mode;
 static uint8_t       boot_slot;
+static uint8_t       layer_map[KS_LAYER_MAP_SIZE];
 static uint16_t      last_write_ms;
 
 // RAM buffer for programming: the flash can't be read while it is written.
@@ -33,6 +35,10 @@ static void put_u16(uint8_t *p, uint16_t v) {
 static void put_u32(uint8_t *p, uint32_t v) {
     for (uint8_t i = 0; i < 4; i++)
         p[i] = (v >> (8 * i)) & 0xFF;
+}
+
+static uint16_t get_u16(const uint8_t *p) {
+    return (uint16_t)(p[0] | (p[1] << 8));
 }
 
 static uint32_t get_u32(const uint8_t *p) {
@@ -71,6 +77,28 @@ static void header_record(uint8_t *r, uint8_t mode, uint8_t slot) {
     record_seal(r);
 }
 
+// Layer map record (header sector, page 1): bit n of bytes 14..15 set =
+// layer n has a slot, given by nibble n of bytes 16..23 (low nibble first).
+static void layers_record(uint8_t *r, const uint8_t *map) {
+    record_init(r, layers_magic);
+    r[11]         = geo.slot_count;
+    uint16_t mask = 0;
+    for (uint8_t l = 0; l < KS_LAYER_MAP_SIZE; l++) {
+        if (map[l] == KS_NO_SLOT) continue;
+        mask |= 1u << l;
+        r[16 + l / 2] |= (uint8_t)((map[l] & 0x0F) << (4 * (l % 2)));
+    }
+    put_u16(&r[14], mask);
+    record_seal(r);
+}
+
+static bool map_empty(const uint8_t *map) {
+    for (uint8_t l = 0; l < KS_LAYER_MAP_SIZE; l++) {
+        if (map[l] != KS_NO_SLOT) return false;
+    }
+    return true;
+}
+
 static void slot_record(uint8_t *r, uint8_t slot, const uint8_t *frame) {
     record_init(r, slot_magic);
     r[11] = slot;
@@ -92,11 +120,25 @@ static bool slot_valid(uint8_t slot) {
     return get_u32(&r[16]) == ks_crc32_iso_hdlc(data, geo.frame_size);
 }
 
-// Reads the header; anything unusable means "keymap default at startup".
+// Reads the layer map; anything unusable means "no layer has a slot".
+static void load_layers(void) {
+    const uint8_t *r = ks_flash_read(header_offset() + KS_FLASH_PAGE_SIZE);
+    memset(layer_map, KS_NO_SLOT, sizeof(layer_map));
+    if (!record_ok(r, layers_magic) || r[11] != geo.slot_count) return;
+    uint16_t mask = get_u16(&r[14]);
+    for (uint8_t l = 0; l < KS_LAYER_MAP_SIZE; l++) {
+        uint8_t slot = (r[16 + l / 2] >> (4 * (l % 2))) & 0x0F;
+        if ((mask & (1u << l)) && slot < geo.slot_count) layer_map[l] = slot;
+    }
+}
+
+// Reads the header sector; anything unusable means "keymap default at
+// startup" and "no layer has a slot".
 static void load_header(void) {
     const uint8_t *r = ks_flash_read(header_offset());
     boot_mode        = KS_MODE_FIRMWARE;
     boot_slot        = 0;
+    load_layers();
     if (!record_ok(r, header_magic) || r[11] != geo.slot_count) return;
     uint8_t mode = r[14], slot = r[15];
     if (mode == KS_MODE_OFF) {
@@ -105,11 +147,6 @@ static void load_header(void) {
         boot_mode = KS_MODE_SLOT;
         boot_slot = slot;
     }
-}
-
-static bool header_valid(void) {
-    const uint8_t *r = ks_flash_read(header_offset());
-    return record_ok(r, header_magic) && r[11] == geo.slot_count;
 }
 
 static bool sector_blank(uint32_t offset) {
@@ -147,6 +184,7 @@ bool ks_storage_init(uint32_t offset, uint32_t size, const ks_geometry_t *geomet
     boot_mode     = KS_MODE_FIRMWARE;
     boot_slot     = 0;
     last_write_ms = 0;
+    memset(layer_map, KS_NO_SLOT, sizeof(layer_map));
     region        = offset;
     geo           = *geometry;
     if (geo.slot_count == 0 || geo.slot_count > 16) return false;
@@ -182,6 +220,10 @@ uint8_t ks_storage_boot_slot(void) {
     return boot_slot;
 }
 
+const uint8_t *ks_storage_layer_map(void) {
+    return layer_map;
+}
+
 uint16_t ks_storage_last_write_ms(void) {
     return last_write_ms;
 }
@@ -212,6 +254,29 @@ uint8_t ks_storage_save_slot(uint8_t slot, const uint8_t *frame, ks_write_result
     return ok ? KS_OK : KS_STORAGE_ERROR;
 }
 
+// Rewrites the header sector with this startup choice and layer map, unless
+// the flash already means exactly that. Both records go in one erase: a
+// power cut in between leaves the missing one invalid, i.e. "default".
+static uint8_t write_header_sector(uint8_t mode, uint8_t slot, const uint8_t *map, ks_write_result_t *result) {
+    if (mode == boot_mode && slot == boot_slot && memcmp(map, layer_map, KS_LAYER_MAP_SIZE) == 0) {
+        return KS_OK; // already so (no header at all already means "default")
+    }
+    uint8_t header[KS_RECORD_SIZE], layers[KS_RECORD_SIZE];
+    header_record(header, mode, slot);
+    layers_record(layers, map);
+    bool with_layers = !map_empty(map);
+
+    uint32_t start = ks_flash_now_ms();
+    ks_flash_erase_sector(header_offset());
+    if (with_layers) program(header_offset() + KS_FLASH_PAGE_SIZE, layers, KS_RECORD_SIZE);
+    program(header_offset(), header, KS_RECORD_SIZE);
+    finish(result, true, start);
+
+    load_header();
+    if (boot_mode != mode || boot_slot != slot || memcmp(map, layer_map, KS_LAYER_MAP_SIZE) != 0) return KS_STORAGE_ERROR;
+    return KS_OK;
+}
+
 uint8_t ks_storage_set_boot(uint8_t mode, uint8_t slot, ks_write_result_t *result) {
     finish(result, false, 0);
     if (!available) return KS_UNSUPPORTED;
@@ -227,25 +292,22 @@ uint8_t ks_storage_set_boot(uint8_t mode, uint8_t slot, ks_write_result_t *resul
         default:
             return KS_UNSUPPORTED;
     }
+    uint8_t map[KS_LAYER_MAP_SIZE];
+    memcpy(map, layer_map, sizeof(map));
+    return write_header_sector(mode, slot, map, result);
+}
 
-    uint8_t record[KS_RECORD_SIZE];
-    header_record(record, mode, slot);
-    const uint8_t *cur = ks_flash_read(header_offset());
-    // No header already means "keymap default": nothing to write.
-    bool same = memcmp(cur, record, KS_RECORD_SIZE) == 0 || (mode == KS_MODE_FIRMWARE && !header_valid());
-    if (same) {
-        load_header();
-        return KS_OK;
+uint8_t ks_storage_set_layer_map(const uint8_t *map, ks_write_result_t *result) {
+    finish(result, false, 0);
+    if (!available) return KS_UNSUPPORTED;
+    for (uint8_t l = 0; l < KS_LAYER_MAP_SIZE; l++) {
+        if (map[l] == KS_NO_SLOT) continue;
+        if (map[l] >= geo.slot_count) return KS_BAD_SLOT;
+        if (!(stored & (1u << map[l]))) return KS_EMPTY_SLOT;
     }
-
-    uint32_t start = ks_flash_now_ms();
-    ks_flash_erase_sector(header_offset());
-    program(header_offset(), record, KS_RECORD_SIZE);
-    finish(result, true, start);
-
-    load_header();
-    if (memcmp(ks_flash_read(header_offset()), record, KS_RECORD_SIZE) != 0) return KS_STORAGE_ERROR;
-    return KS_OK;
+    uint8_t copy[KS_LAYER_MAP_SIZE];
+    memcpy(copy, map, sizeof(copy)); // `map` may be layer_map itself
+    return write_header_sector(boot_mode, boot_slot, copy, result);
 }
 
 uint8_t ks_storage_erase(ks_write_result_t *result) {
@@ -266,6 +328,7 @@ uint8_t ks_storage_erase(ks_write_result_t *result) {
     finish(result, written, start);
     boot_mode = KS_MODE_FIRMWARE;
     boot_slot = 0;
+    memset(layer_map, KS_NO_SLOT, sizeof(layer_map));
     for (uint8_t s = 0; s <= geo.slot_count; s++) {
         if (!sector_blank(region + KS_FLASH_SECTOR_SIZE * s)) return KS_STORAGE_ERROR;
     }

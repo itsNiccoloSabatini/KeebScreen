@@ -70,6 +70,7 @@ _Static_assert(KEEBSCREEN_SLOT_COUNT >= 1 && KEEBSCREEN_SLOT_COUNT <= 16, "KEEBS
 #define KS_MAX_CHUNK 20
 #define KS_PIXEL_FORMAT_SSD1306 0x01
 #define KS_CAP_STORAGE 0x0001
+#define KS_CAP_LAYER_MAP 0x0004
 
 #define KS_REPORT_SIZE 32
 
@@ -82,11 +83,14 @@ enum ks_command {
     KS_SET_MODE      = 0x04,
     KS_READ_CHUNK    = 0x05,
     KS_ERASE_STORAGE = 0x08,
+    KS_GET_LAYER_MAP = 0x09,
+    KS_SET_LAYER_MAP = 0x0A,
 };
 
 #define KS_COMMIT_PERSIST 0x01
 #define KS_COMMIT_SHOW 0x02
 #define KS_SET_MODE_PERSIST 0x01
+#define KS_SET_LAYER_PERSIST 0x01
 #define KS_SOURCE_RAM 0x00
 #define KS_SOURCE_STORAGE 0x01
 // Payload offset of the write report (written, ms) in COMMIT/SET_MODE/ERASE
@@ -98,8 +102,18 @@ static uint8_t staging[KS_SLOT_SIZE];
 // power-up, replaced by COMMIT.
 static uint8_t slot_data[KS_SLOT_COUNT][KS_SLOT_SIZE];
 static bool    slot_valid[KS_SLOT_COUNT];
+// What SET_MODE/COMMIT/the startup choice asked for.
 static uint8_t mode        = KS_MODE_FIRMWARE;
 static uint8_t active_slot = 0;
+// Slot of each layer (KS_NO_SLOT: none), loaded from storage at power-up.
+static uint8_t layer_map[KS_LAYER_MAP_SIZE];
+// Highest active layer at the last OLED task (0xFF: not seen yet).
+static uint8_t last_layer = 0xFF;
+// Slot shown because of the layer, over `mode`, until the next mode change.
+static uint8_t layer_slot = KS_NO_SLOT;
+// What the screen showed at the last OLED task.
+static uint8_t shown_mode = KS_MODE_FIRMWARE;
+static uint8_t shown_slot = 0;
 // The OLED buffer still holds content from the previous mode.
 static bool needs_clear = false;
 static bool initialized = false;
@@ -149,11 +163,18 @@ static void put_u32(uint8_t *p, uint32_t v) {
     }
 }
 
+// An explicit mode change wins over the layer's image until the layer
+// changes again.
 static void set_mode(uint8_t new_mode, uint8_t slot) {
     mode        = new_mode;
     active_slot = slot;
+    layer_slot  = KS_NO_SLOT;
     needs_clear = true;
     oled_on(); // wake the panel if OLED_TIMEOUT blanked it
+}
+
+static uint8_t highest_layer(void) {
+    return get_highest_layer(layer_state | default_layer_state);
 }
 
 static bool storage_available(void) {
@@ -165,6 +186,7 @@ static bool storage_available(void) {
 static void ensure_init(void) {
     if (initialized) return;
     initialized = true;
+    memset(layer_map, KS_NO_SLOT, sizeof(layer_map));
 #if KS_STORAGE
     ks_geometry_t g = {
         .width        = KEEBSCREEN_WIDTH,
@@ -181,6 +203,7 @@ static void ensure_init(void) {
             slot_valid[i] = true;
         }
     }
+    memcpy(layer_map, ks_storage_layer_map(), sizeof(layer_map));
     uint8_t boot = ks_storage_boot_mode();
     if (boot != KS_MODE_FIRMWARE) set_mode(boot, ks_storage_boot_slot());
 #endif
@@ -205,7 +228,7 @@ static uint8_t handle_get_info(uint8_t *p) {
     p[8] = KS_SLOT_COUNT;
     put_u32(&p[9], KS_SLOT_SIZE);
     p[13] = KS_MAX_CHUNK;
-    put_u16(&p[14], storage ? KS_CAP_STORAGE : 0);
+    put_u16(&p[14], KS_CAP_LAYER_MAP | (storage ? KS_CAP_STORAGE : 0));
     p[16] = KEEBSCREEN_VERSION_MAJOR;
     p[17] = KEEBSCREEN_VERSION_MINOR;
     p[18] = KEEBSCREEN_VERSION_PATCH;
@@ -338,6 +361,48 @@ static uint8_t handle_erase_storage(uint8_t *p) {
 #endif
 }
 
+// Slot shown because of the layer, if it holds something.
+static uint8_t effective_layer_slot(void) {
+    return layer_slot != KS_NO_SLOT && slot_valid[layer_slot] ? layer_slot : KS_NO_SLOT;
+}
+
+static uint8_t handle_get_layer_map(uint8_t *p) {
+    memset(p, 0, KS_REPORT_SIZE - KS_PAYLOAD);
+    p[0] = KS_LAYER_MAP_SIZE;
+    p[1] = highest_layer();
+    p[2] = effective_layer_slot();
+    memcpy(&p[3], layer_map, KS_LAYER_MAP_SIZE);
+    return KS_OK;
+}
+
+static uint8_t handle_set_layer_map(uint8_t *p) {
+    uint8_t layer = p[0];
+    uint8_t slot  = p[1];
+    uint8_t flags = p[2];
+    uint8_t known = storage_available() ? KS_SET_LAYER_PERSIST : 0;
+    if (flags & ~known) return KS_UNSUPPORTED;
+    if (layer >= KS_LAYER_MAP_SIZE) return KS_OUT_OF_RANGE;
+    if (slot != KS_NO_SLOT) {
+        if (slot >= KS_SLOT_COUNT) return KS_BAD_SLOT;
+        if (!slot_valid[slot]) return KS_EMPTY_SLOT;
+    }
+#if KS_STORAGE
+    if (flags & KS_SET_LAYER_PERSIST) {
+        // Only this entry changes in flash; RAM-only entries stay RAM-only.
+        uint8_t map[KS_LAYER_MAP_SIZE];
+        memcpy(map, ks_storage_layer_map(), sizeof(map));
+        map[layer] = slot;
+        ks_write_result_t r;
+        uint8_t           status = ks_storage_set_layer_map(map, &r);
+        write_report(p, &r);
+        if (status != KS_OK) return status;
+    }
+#endif
+    layer_map[layer] = slot;
+    if (layer == last_layer) layer_slot = slot; // show the change right away
+    return KS_OK;
+}
+
 bool keebscreen_raw_hid_receive(uint8_t *data, uint8_t length) {
     if (length < KS_REPORT_SIZE) return false;
     if (data[KS_VIA_CMD] != id_lighting_set_value && data[KS_VIA_CMD] != id_lighting_get_value) return false;
@@ -365,6 +430,12 @@ bool keebscreen_raw_hid_receive(uint8_t *data, uint8_t length) {
         case KS_ERASE_STORAGE:
             status = handle_erase_storage(payload);
             break;
+        case KS_GET_LAYER_MAP:
+            status = handle_get_layer_map(payload);
+            break;
+        case KS_SET_LAYER_MAP:
+            status = handle_set_layer_map(payload);
+            break;
         default:
             status = KS_UNKNOWN_COMMAND;
             break;
@@ -375,15 +446,32 @@ bool keebscreen_raw_hid_receive(uint8_t *data, uint8_t length) {
 
 bool keebscreen_oled_task(void) {
     ensure_init();
+    // A new highest layer brings its image (or, without one, `mode` again).
+    uint8_t layer = highest_layer();
+    if (layer != last_layer) {
+        last_layer = layer;
+        layer_slot = layer < KS_LAYER_MAP_SIZE ? layer_map[layer] : KS_NO_SLOT;
+    }
+    uint8_t show_mode = mode, show_slot = active_slot;
+    uint8_t ls = effective_layer_slot();
+    if (ls != KS_NO_SLOT) {
+        show_mode = KS_MODE_SLOT;
+        show_slot = ls;
+    }
+    if (show_mode != shown_mode || show_slot != shown_slot) {
+        shown_mode  = show_mode;
+        shown_slot  = show_slot;
+        needs_clear = true;
+    }
     if (needs_clear) {
         oled_clear();
         needs_clear = false;
     }
-    switch (mode) {
+    switch (show_mode) {
         case KS_MODE_SLOT:
             // oled_write_raw() only marks changed bytes dirty: cheap to repeat.
             oled_set_cursor(0, 0);
-            oled_write_raw((const char *)slot_data[active_slot], KS_FRAME_SIZE);
+            oled_write_raw((const char *)slot_data[show_slot], KS_FRAME_SIZE);
             return false;
         case KS_MODE_OFF:
             return false;
@@ -400,6 +488,10 @@ void keebscreen_test_reboot(void) {
     memset(slot_valid, 0, sizeof(slot_valid));
     mode        = KS_MODE_FIRMWARE;
     active_slot = 0;
+    last_layer  = 0xFF;
+    layer_slot  = KS_NO_SLOT;
+    shown_mode  = KS_MODE_FIRMWARE;
+    shown_slot  = 0;
     needs_clear = false;
     initialized = false;
 }
