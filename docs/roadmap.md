@@ -74,7 +74,7 @@ placeholder ID `feed:0001`.
 | ---------------------------- | ------------------------------------------------------------------------ | ------------------------------------------ |
 | `transport`                  | raw HID: select by usage page/usage, 32-byte reports, `Operation` runner | hidapi backend (native); WebHID in the GUI |
 | `via`                        | VIA/Vial protocol: definition, keymap, keycodes, matrix state            | read-only; sans-IO operations              |
-| `display`                    | KeebScreen display protocol ([spec](protocol.md))                        | preview, save, startup, layers; sans-IO    |
+| `display`                    | KeebScreen display protocol ([spec](protocol.md))                        | preview, save, base image, layers; sans-IO |
 | `device`                     | `Capabilities` probed from a device, drives which sections show          | sans-IO probe                              |
 | `convert`, `ssd1306`, `dump` | images → 1-bit frames, SSD1306 pages, dump analysis                      | implemented                                |
 | `export`                     | PNG previews and QMK C headers                                           | implemented                                |

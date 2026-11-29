@@ -16,14 +16,14 @@
 | read the module         | `GET_INFO`                                                       |
 | preview a frame (RAM)   | `WRITE_CHUNK` × n, then `COMMIT` with *show*                     |
 | save it                 | `WRITE_CHUNK` × n, then `COMMIT` with *show* + *persist*         |
-| use it at power-up      | `SET_MODE SLOT` with *persist* (the slot must be saved)          |
+| base image (+ power-up) | `SET_MODE SLOT` with *persist* (the slot must be saved)          |
 | show a slot again       | `SET_MODE SLOT`                                                  |
 | reset to default        | `SET_MODE FIRMWARE`: the keymap's own image (logo, placeholder…) |
 | default at power-up     | `SET_MODE FIRMWARE` with *persist* (saved slots are kept)        |
 | blank                   | `SET_MODE OFF`                                                   |
 | read a slot back        | `READ_CHUNK` × n (from RAM or from storage)                      |
 | erase every saved image | `ERASE_STORAGE`                                                  |
-| image per layer         | `SET_LAYER_MAP` (with *persist*: kept in flash)                  |
+| image per layer (1–15)  | `SET_LAYER_MAP` (with *persist*: kept in flash)                  |
 | active layer, layer map | `GET_LAYER_MAP`                                                  |
 
 After power-up the module loads every valid saved slot into RAM and shows
@@ -218,7 +218,7 @@ Reads the layer → slot map and the active layer. Request payload: none.
 
 | Byte  | Field          | Notes                                                                          |
 | ----- | -------------- | ------------------------------------------------------------------------------ |
-| 5     | `size`         | layers the map covers (16: layers 0–15)                                        |
+| 5     | `size`         | entries of the map (16: layers 0–15; layer 0's is always `0xFF`)               |
 | 6     | `active_layer` | `get_highest_layer(layer_state \| default_layer_state)` right now              |
 | 7     | `layer_slot`   | slot on screen because of the active layer, `0xFF` if none                     |
 | 8..23 | `slots`        | slot of layer 0..15 (`0xFF`: none); the map in effect (RAM, loaded from flash) |
@@ -227,7 +227,7 @@ Reads the layer → slot map and the active layer. Request payload: none.
 
 | Byte | Field   | Notes                                          |
 | ---- | ------- | ---------------------------------------------- |
-| 5    | `layer` | 0..`size`−1                                    |
+| 5    | `layer` | 1..`size`−1 (layer 0 shows the base image)     |
 | 6    | `slot`  | slot to show on that layer, `0xFF`: none       |
 | 7    | `flags` | bit 0: persist: also store this entry in flash |
 
@@ -237,18 +237,26 @@ the response carries a write report (see COMMIT); storing what the flash
 already holds writes nothing. If `layer` is the active layer the change
 shows at once.
 
-Errors: `OUT_OF_RANGE` (`layer ≥ size`), `BAD_SLOT`, `EMPTY_SLOT` (the slot
+Errors: `OUT_OF_RANGE` (`layer` 0 or `≥ size`), `BAD_SLOT`, `EMPTY_SLOT` (the slot
 has no RAM content; with *persist*, also a slot that isn't saved),
 `UNSUPPORTED` (persist without capability bit 0, unknown flag bit),
 `STORAGE_ERROR`. On an error nothing changes.
 
-**What the screen shows.** Whenever the active layer changes, the module
-shows that layer's slot; a layer without one shows what the mode says (the
-startup choice, or the last `COMMIT` *show* / `SET_MODE`). An explicit
-`SET_MODE` or `COMMIT` with *show* wins until the next layer change. Layer
-0's slot is the base layer's image: it is shown at power-up too, in place
-of the startup image. A slot that holds nothing (e.g. its saved copy got
-corrupted) counts as no slot. Layers ≥ 16 have no slot.
+**What the screen shows.** The **base image** is what the mode says: the
+startup choice stored with `SET_MODE` *persist* (so the base image is also
+what shows at power-up), or the last `COMMIT` *show* / `SET_MODE`. The rule:
+
+1. The active layer is the highest layer on in
+   `layer_state | default_layer_state`: a default layer set with `DF(n)`
+   counts as active, and a momentary layer below it doesn't change it.
+2. Whenever the active layer changes: if it is layer 0, or a layer without
+   a slot (or ≥ 16), the base image shows; otherwise that layer's slot.
+3. An explicit `SET_MODE` or `COMMIT` with *show* wins until the next
+   change of the active layer.
+
+Layer 0 has no slot of its own: it always shows the base image, so "the
+startup image" and "the base layer's image" are one setting. A slot that
+holds nothing (e.g. its saved copy got corrupted) counts as no slot.
 
 ### Reserved command IDs
 
@@ -333,7 +341,7 @@ Layer map record (module 0.3+), same common fields:
 | 4..10  | format version (`1`), record size (`32`), width, height, pixel format |
 | 11     | `slot_count`                                                          |
 | 12..13 | frame size (u16)                                                      |
-| 14..15 | mask (u16): bit n set = layer n has a slot                            |
+| 14..15 | mask (u16): bit n set = layer n has a slot (bit 0 ignored)            |
 | 16..23 | slot of layer n in nibble n (low nibble first: byte 16 = layers 0, 1) |
 | 24..27 | 0                                                                     |
 | 28..31 | CRC-32 of bytes 0..27                                                 |

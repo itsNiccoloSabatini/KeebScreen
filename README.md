@@ -17,7 +17,7 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 🚧 **Early work in progress** (`0.1.0-alpha.1`). The app can detect
 keyboards, show images on the display of a keyboard running the
 `keebscreen` firmware module (as a live preview, saved in its flash as the
-startup image, or one per layer), read the keymap of Vial keyboards, and
+base image shown at startup and on layer 0, or one per layer), read the keymap of Vial keyboards, and
 back up and restore the flash of RP2040 boards; it doesn't change keymaps
 yet. What exists today:
 
@@ -160,8 +160,8 @@ power-up:
 ```sh
 keebscreen display info
 keebscreen display send logo.png --dither atkinson         # preview
-keebscreen display send logo.png --save --slot 1           # startup image
-keebscreen display boot default                            # keymap image at power-up
+keebscreen display send logo.png --save --slot 1           # base image (also at startup)
+keebscreen display boot default                            # keymap image as base again
 keebscreen display layer 1 2                               # slot 2 while layer 1 is active
 keebscreen display erase                                   # asks first; --yes for scripts
 ```

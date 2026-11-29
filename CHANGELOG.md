@@ -24,7 +24,9 @@ First development snapshot.
   - firmware module 0.3.0, protocol 0.3: `GET_LAYER_MAP`/`SET_LAYER_MAP`,
     layer map record in page 1 of the storage header sector (regions
     written by 0.2 keep working), the slot of the highest active layer
-    shown when it changes, capability bit 2; C tests for layer changes,
+    (counting `DF(n)`) shown when it changes; layer 0 and layers without a
+    slot show the base image, which is the startup choice (one setting);
+    capability bit 2; C tests for layer changes, a `DF(2)` default layer,
     corrupted or foreign maps and power cuts while writing the map;
   - core `display`: layer map exchanges and client calls, still drives
     0.2 modules;
@@ -32,7 +34,9 @@ First development snapshot.
     `display layer <layer> <slot|none>`, layer map in `display info`;
   - GUI: Keymap section (real layout, layer tabs, labels, tooltip with
     QMK name and value, key tester, active layer, "Read-only" banner),
-    layer images in Display with thumbnails, native and WebHID;
+    Display with one "Base layer image (also shown at startup)" setting
+    and an image per layer for the layers the keyboard has, with
+    thumbnails, native and WebHID;
   - `docs/hardware-tests.md`: manual test checklist per phase.
 - **Display, phase 1b — startup image saved in flash** (protocol 0.2,
   module 0.2.0):

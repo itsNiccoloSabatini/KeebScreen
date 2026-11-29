@@ -196,8 +196,9 @@ The `vial` keymap includes the [`keebscreen` module](../../firmware/modules/keeb
 128×32, rotation 0 (QMK's `OLED_ROTATION_180` is compensated by the
 driver), 8 slots of 512 bytes, persistent storage and layer images. A frame
 that is only *sent* replaces the logo until **Reset to default** or a power
-cycle; a *saved* one stays in flash and can be the startup image or the
-image of a layer (layers 0–3 here).
+cycle; a *saved* one stays in flash and can be the base image (shown at
+startup, on layer 0 and on layers without their own) or the image of layer
+1, 2 or 3.
 
 #### Flash layout
 
@@ -235,22 +236,23 @@ left, including layer images and the keymap reading, is
 1. Back up first: Devices → Bootloader (BOOTSEL mode) → dump, or `just backup`.
 2. Hold BOOTSEL while plugging USB in, then `just flash`. The logo (or the
    placeholder) appears at boot; Devices shows `VIA v9`, `Vial v6`,
-   `KeebScreen v0.2.0 · 128×32` and `saved 0/8 slots`.
-3. Send and save: GUI Image → open a picture → Display → **Save as startup
+   `KeebScreen v0.3.0 · 128×32` and `saved 0/8 slots`.
+3. Send and save: GUI Image → open a picture → Display → **Save as base
    image** (or `keebscreen display send pic.png --save --slot 0`). The status
    line reports "flash written, keyboard busy N ms"; `display info` shows
-   slot 0 saved, at startup slot 0, last write N ms.
+   slot 0 saved, base image slot 0, last write N ms.
 4. Unplug and replug: the saved image shows instead of the logo. The slot
-   list shows its thumbnail, read from the keyboard, marked "startup".
+   list shows its thumbnail, read from the keyboard, marked "base".
 5. Typing while saving: open a text editor, keep typing on the macropad and
    save a few times (different images, so the flash is really written): no
    key lost or stuck.
 6. Vial: the Vial GUI still opens the keymap; change a key and save it
    there, replug: the image is still there; save another image, replug: the
    Vial change is still there.
-7. **Restore default at startup** (or `keebscreen display boot default`),
-   replug: the logo is back; the saved slots are still listed. Optionally
-   `keebscreen display erase`: no saved slot left.
+7. Display → Layer images → **Base layer image** → the keymap's default
+   image (or `keebscreen display boot default`), replug: the logo is back;
+   the saved slots are still listed. Optionally `keebscreen display erase`:
+   no saved slot left.
 8. Save an image again, rebuild (`just fw`) and flash the new build: after
    boot the saved image is still shown (the Vial keymap resets, as with any
    new build).

@@ -27,9 +27,10 @@ maintainer's explicit OK.** Read-only steps can always be run. Back up first
   it; replug: the startup image is still shown and every saved slot is
   listed. Then save another image in KeebScreen; replug: the Vial change is
   still there (Vial → the key, or `keebscreen keymap show`).
-- [ ] **Restore default at startup.** Display → Restore default at startup
-  (or `keebscreen display boot default`); replug: the logo (or placeholder)
-  is back, Display still lists every saved slot with its thumbnail.
+- [ ] **Default image as base again.** Display → Layer images → Base
+  layer image → the keymap's default image (or
+  `keebscreen display boot default`); replug: the logo (or placeholder) is
+  back, Display still lists every saved slot with its thumbnail.
 - [ ] **Saved images survive a firmware update.** With a saved startup
   image: `just fw`, hold BOOTSEL while plugging in, `just flash`. After
   boot the saved image is shown and `display info` lists the same saved
@@ -59,45 +60,61 @@ maintainer's explicit OK.** Read-only steps can always be run. Back up first
 
 Needs module 0.3 on the keyboard and a key that changes layer.
 
+**The rule** (docs/protocol.md, SET_LAYER_MAP): the display follows the
+highest active layer, counting the default layer set with `DF(n)`. If that
+layer is 0 or has no slot, it shows the **base image** — the one chosen as
+"Base layer image (also shown at startup)", i.e. the startup choice. Layer
+0 has no slot of its own.
+
 ### Setting a layer key in Vial
 
 The parity firmware has only `KC_TRNS` on layers 1–3, so give layer 0 a
-key that reaches layer 1 (this is an edit made with Vial, saved by Vial in
-its own EEPROM area, not by KeebScreen):
+key that reaches layer 1 (an edit made with Vial and saved by Vial in its
+own EEPROM area, not by KeebScreen):
 
 1. Open Vial; the macropad shows up as "MTT Macropad".
 2. Tab **Keymap**, layer **0** selected (layer buttons above the keys).
 3. Click the key to change, e.g. the bottom-right one (`Down`, matrix 2,3).
 4. In the keycode area below, tab **Layers**: click **MO(1)** (layer 1
    while held) or **TG(1)** (press once to turn layer 1 on, again to turn
-   it off: works here because that key is `KC_TRNS` on layer 1).
+   it off: works because that key is `KC_TRNS` on layer 1).
 5. Vial saves the change right away. `keebscreen keymap show --layer 0`
    now lists `MO(1)` (or `TG(1)`) at that position.
 
-To undo it, select the key again and pick **Down** in the **Basic** tab.
+For the default-layer check, also put **DF(1)** on another key (e.g. `Up`,
+matrix 2,2) and **DF(0)** on a third one (e.g. `0`, matrix 2,1): layer 1
+is all `KC_TRNS`, so layer 0's keys keep working while layer 1 is the
+default. To undo, pick the original keys again in the **Basic** tab.
 
 ### Procedure
 
-1. Back up; build (`just fw`), hold BOOTSEL while plugging in,
-   `just flash` (**needs OK**). Devices shows `KeebScreen v0.3.0`; the
-   images saved with 0.2 are still listed (phase 1b "survive a firmware
-   update"). Vial's keymap is reset by the new build: set `MO(1)` again.
-2. Save two different images to slots 0 and 1 (Display → Save, or
-   `keebscreen display send a.png --save --slot 0 --keep-boot`).
-3. **First write of the layer map (needs OK):**
-   `keebscreen display layer 1 1`, or Display → Layer images → Layer 1 →
-   Slot 1. The status line reports the flash write and its duration.
-4. Hold `MO(1)`: slot 1's image appears; release: the startup image (or
-   the logo) is back. `display info` shows `layers active 0, images: 1→1`;
-   while holding, Keymap shows "Layer 1 (active)".
-5. Replug: holding `MO(1)` still shows slot 1 (the map is in flash).
-6. While holding `MO(1)`, Send a preview: the preview shows; release and
-   hold again: slot 1 comes back (an explicit Send wins until the next
-   layer change).
-7. `keebscreen display layer 0 0`: slot 0 shows right away and at the next
-   power-up, in place of the startup image (layer 0 is the base layer).
-8. `keebscreen display layer 0 none` and `display layer 1 none`: back to
-   the startup image on every layer. Display → Restore default at startup
-   and Erase still work and leave no layer images behind.
-9. Typing on layer 1 while changing the map: no key lost (one sector
-   erase per change).
+- [ ] 1. **Flash module 0.3** (OK given 2026-11-29). The maintainer puts
+  the board in BOOTSEL; `just backup`; `just flash`. After boot:
+  Devices shows `KeebScreen v0.3.0`, `display info` still lists slot 0 as
+  saved and as the base image, and slot 0's image is on screen (also ticks
+  phase 1b "saved images survive a firmware update"). The new build resets
+  Vial's keymap: set `MO(1)` (and `DF(1)`/`DF(0)`) as above.
+- [ ] 2. Save a different image to slot 1 without changing the base:
+  `keebscreen display send b.png --save --slot 1 --keep-boot`.
+- [ ] 3. **First write of the layer map** (OK given 2026-11-29):
+  `keebscreen display layer 1 1`. It reports the flash write and its
+  duration; `display info` shows `layers active 0, images: 1→1`.
+- [ ] 4. Hold `MO(1)`: slot 1's image; release: the base image (slot 0).
+  While holding, Keymap shows "Layer 1 (active)" and Display marks layer 1
+  "active".
+- [ ] 5. Replug, hold `MO(1)`: still slot 1 (the map is in flash).
+- [ ] 6. While holding `MO(1)`, Send a preview: the preview shows; release
+  and hold again: slot 1 is back (Send wins until the next layer change).
+- [ ] 7. **Default layer:** press `DF(1)`: slot 1 shows without holding
+  anything, Keymap marks layer 1 active; press `DF(0)`: the base image.
+- [ ] 8. **Layer 0 is the base:** `keebscreen display layer 0 1` is refused
+  with a hint to use `display boot`; Display has no layer 0 row. Set Base
+  layer image → the keymap's default image: layer 0 shows the logo,
+  holding `MO(1)` still shows slot 1; replug: logo at startup.
+- [ ] 9. Display shows only layers 1–3 (the board has 4 layers), each with
+  a selector and a thumbnail; "same as base" on layer 1 (or
+  `display layer 1 none`): holding `MO(1)` shows the base image.
+- [ ] 10. Erase saved images: no slots, no layer images, default image at
+  startup.
+- [ ] 11. Typing on layer 1 while changing the map: no key lost (one
+  sector erase per change).
