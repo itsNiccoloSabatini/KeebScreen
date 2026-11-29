@@ -19,3 +19,6 @@ dist/
 
 # Logos generated from private backups by `just logo`
 /boards/*/keymaps/*/logo_private.h
+
+# Local rules for AI assistants (not part of the repo)
+/CLAUDE.md
