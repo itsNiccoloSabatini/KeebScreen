@@ -133,6 +133,8 @@ impl FakeFirmware {
     }
 
     fn layer_slot(&self) -> Option<u8> {
+        // Layer 0 shows the base image.
+        (self.layer > 0).then_some(())?;
         self.layers
             .get(usize::from(self.layer))
             .copied()
@@ -378,7 +380,7 @@ impl FakeFirmware {
         if flags & !known != 0 {
             return Status::Unsupported;
         }
-        if layer >= LAYERS {
+        if layer == 0 || layer >= LAYERS {
             return Status::OutOfRange;
         }
         let slot = (slot != NO_SLOT).then_some(slot);

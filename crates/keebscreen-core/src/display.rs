@@ -563,7 +563,8 @@ pub fn erase_storage_request(channel: u8, seq: u8) -> Report {
     r
 }
 
-/// The layer → slot map (`GET_LAYER_MAP` response).
+/// The layer → slot map (`GET_LAYER_MAP` response). Layer 0 never has a
+/// slot: it shows the base image (the startup choice).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayerMap {
     /// Highest active layer on the keyboard right now.

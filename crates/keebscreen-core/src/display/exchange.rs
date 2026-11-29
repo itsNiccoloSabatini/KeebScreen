@@ -176,9 +176,14 @@ impl Exchange {
         Ok(Self::new(vec![get_layer_map_request(channel, seq.take())]))
     }
 
-    /// Gives `layer` the image of `slot` (`None`: no image of its own).
+    /// Gives `layer` (1..) the image of `slot` (`None`: the base image).
     /// Only with `persist` is the entry stored in flash; the slot must then
-    /// be saved.
+    /// be saved. Layer 0 always shows the base image, which is the startup
+    /// choice ([`Exchange::set_boot`]).
+    ///
+    /// The keyboard shows the slot of the highest active layer, counting the
+    /// default layer (`DF(n)`); layer 0 or a layer without a slot shows the
+    /// base image.
     pub fn set_layer(
         channel: u8,
         seq: &mut Seq,
@@ -188,6 +193,11 @@ impl Exchange {
         persist: bool,
     ) -> Result<Self> {
         check_layer_map(info)?;
+        if layer == 0 {
+            return Err(Error::InvalidOption(
+                "layer 0 shows the base image: set it as the startup image",
+            ));
+        }
         if persist {
             check_storage(info)?;
         }

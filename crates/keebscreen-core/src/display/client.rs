@@ -519,6 +519,11 @@ mod tests {
         let map = c.layer_map(&info).unwrap();
         assert_eq!((map.active_layer, map.layer_slot), (1, Some(1)));
         c.set_layer(&info, 1, None, true).unwrap();
+        // Layer 0 is the base image: refused before sending.
+        assert!(matches!(
+            c.set_layer(&info, 0, Some(1), true),
+            Err(Error::InvalidOption(_))
+        ));
         assert!(c.into_inner().screen().is_none());
     }
 
@@ -538,10 +543,10 @@ mod tests {
         let mut c = client(fw);
         let info = c.info().unwrap();
         assert!(matches!(
-            c.set_layer(&info, 0, None, true),
+            c.set_layer(&info, 1, None, true),
             Err(Error::DisplayUnsupported(_))
         ));
-        assert!(c.set_layer(&info, 0, None, false).is_ok());
+        assert!(c.set_layer(&info, 1, None, false).is_ok());
     }
 
     #[test]
