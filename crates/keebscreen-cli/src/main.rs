@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
 mod convert;
+mod display;
 mod dump;
 
 use clap::{Parser, Subcommand};
@@ -17,6 +18,9 @@ struct Cli {
 enum Command {
     /// Convert an image into a 1-bit frame (PNG preview and/or SSD1306 .bin).
     Convert(convert::ConvertArgs),
+    /// Show images on the keyboard's display (needs the KeebScreen firmware module).
+    #[command(subcommand)]
+    Display(display::DisplayCommand),
     /// Analyse firmware dumps to find and recover bitmaps.
     #[command(subcommand)]
     Dump(dump::DumpCommand),
@@ -25,6 +29,7 @@ enum Command {
 fn main() -> anyhow::Result<()> {
     match Cli::parse().command {
         Command::Convert(args) => convert::run(&args),
+        Command::Display(cmd) => display::run(cmd),
         Command::Dump(cmd) => dump::run(cmd),
     }
 }

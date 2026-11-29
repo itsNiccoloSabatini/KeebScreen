@@ -11,7 +11,7 @@ name = "keebscreen"
 path = "src/main.rs"
 
 [dependencies]
-keebscreen-core.workspace = true
+keebscreen-core = { workspace = true, features = ["hidapi"] }
 anyhow.workspace = true
 clap.workspace = true
 image.workspace = true

@@ -12,7 +12,7 @@ use keebscreen_core::{
 use crate::parse_rotation;
 
 #[derive(Clone, Copy, ValueEnum)]
-enum DitherArg {
+pub(crate) enum DitherArg {
     /// Floyd–Steinberg error diffusion.
     Fs,
     /// Atkinson error diffusion.
@@ -32,7 +32,7 @@ impl From<DitherArg> for Dither {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum ResizeArg {
+pub(crate) enum ResizeArg {
     /// Keep aspect ratio, letterbox.
     Fit,
     /// Keep aspect ratio, crop.
