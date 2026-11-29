@@ -13,12 +13,14 @@
 //! ```
 
 use super::{
-    Boot, Command, DisplayInfo, InfoResponse, Mode, STATUS_PENDING, Seq, Source, Status,
-    StatusCode, WriteReport, commit_flag, erase_storage_request, get_info_request, is_response,
-    offset, parse_get_info, read_chunk_data, read_chunk_request, set_mode_flag, set_mode_request,
+    Boot, Command, DisplayInfo, InfoResponse, LayerMap, Mode, STATUS_PENDING, Seq, Source, Status,
+    StatusCode, WriteReport, commit_flag, erase_storage_request, get_info_request,
+    get_layer_map_request, is_response, offset, parse_get_info, parse_layer_map, read_chunk_data,
+    read_chunk_request, set_layer_flag, set_layer_map_request, set_mode_flag, set_mode_request,
     write_chunk_request, write_report, writes_storage,
 };
-use crate::transport::Report;
+pub use crate::transport::Step;
+use crate::transport::{Operation, Report};
 use crate::via::command;
 use crate::{Error, Result, checksum};
 
@@ -34,15 +36,6 @@ pub const TIMEOUT_MS: u32 = 500;
 pub const STORAGE_TIMEOUT_MS: u32 = 2_000;
 /// Wait for `ERASE_STORAGE`, which may erase every sector of the region.
 pub const ERASE_TIMEOUT_MS: u32 = 10_000;
-
-/// What the backend should do after [`Exchange::handle`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Step {
-    /// Send the next request (or stop, if [`Exchange::request`] is `None`).
-    Next,
-    /// Send the same request again, after a short pause.
-    Retry,
-}
 
 /// A display operation in progress.
 #[derive(Debug, Clone)]
@@ -175,6 +168,47 @@ impl Exchange {
     pub fn erase_storage(channel: u8, seq: &mut Seq, info: &DisplayInfo) -> Result<Self> {
         check_storage(info)?;
         Ok(Self::new(vec![erase_storage_request(channel, seq.take())]))
+    }
+
+    /// Reads the layer → slot map and the active layer (read-only).
+    pub fn get_layer_map(channel: u8, seq: &mut Seq, info: &DisplayInfo) -> Result<Self> {
+        check_layer_map(info)?;
+        Ok(Self::new(vec![get_layer_map_request(channel, seq.take())]))
+    }
+
+    /// Gives `layer` the image of `slot` (`None`: no image of its own).
+    /// Only with `persist` is the entry stored in flash; the slot must then
+    /// be saved.
+    pub fn set_layer(
+        channel: u8,
+        seq: &mut Seq,
+        info: &DisplayInfo,
+        layer: u8,
+        slot: Option<u8>,
+        persist: bool,
+    ) -> Result<Self> {
+        check_layer_map(info)?;
+        if persist {
+            check_storage(info)?;
+        }
+        if slot.is_some_and(|s| s >= info.slot_count) {
+            return Err(Error::InvalidOption("slot out of range"));
+        }
+        let flags = if persist { set_layer_flag::PERSIST } else { 0 };
+        Ok(Self::new(vec![set_layer_map_request(
+            channel,
+            seq.take(),
+            layer,
+            slot,
+            flags,
+        )]))
+    }
+
+    /// The map read by a finished [`Exchange::get_layer_map`].
+    #[must_use]
+    pub fn layer_map(&self) -> Option<LayerMap> {
+        let last = self.last.as_ref()?;
+        (last[offset::CMD] == Command::GetLayerMap as u8).then(|| parse_layer_map(last))
     }
 
     /// Reads one frame of `slot` back (see [`Exchange::read_data`]).
@@ -331,6 +365,34 @@ impl Exchange {
             Some(InfoResponse::NotInstalled) => Err(Error::DisplayNotInstalled),
             None => Err(Error::Timeout),
         }
+    }
+}
+
+impl Operation for Exchange {
+    fn request(&self) -> Option<&Report> {
+        Exchange::request(self)
+    }
+    fn matches(&self, resp: &Report) -> bool {
+        Exchange::matches(self, resp)
+    }
+    fn timeout_ms(&self) -> u32 {
+        Exchange::timeout_ms(self)
+    }
+    fn handle(&mut self, resp: Option<&Report>) -> Result<Step> {
+        Exchange::handle(self, resp)
+    }
+    fn progress(&self) -> (usize, usize) {
+        Exchange::progress(self)
+    }
+}
+
+fn check_layer_map(info: &DisplayInfo) -> Result<()> {
+    if info.has_layer_map() {
+        Ok(())
+    } else {
+        Err(Error::DisplayUnsupported(
+            "this firmware has no layer images (module 0.3 or newer needed)".into(),
+        ))
     }
 }
 

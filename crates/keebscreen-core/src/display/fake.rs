@@ -9,8 +9,8 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use super::{
-    Command, DEFAULT_CHANNEL, DisplayInfo, ERASE_KEY, InfoResponse, Mode, Status, capability,
-    commit_flag, offset, parse_get_info, set_mode_flag,
+    Command, DEFAULT_CHANNEL, DisplayInfo, ERASE_KEY, InfoResponse, Mode, NO_SLOT, Status,
+    capability, commit_flag, offset, parse_get_info, set_layer_flag, set_mode_flag,
 };
 use crate::checksum::{crc16_ccitt_false, crc32_iso_hdlc};
 use crate::transport::{REPORT_SIZE, Report, Transport};
@@ -23,6 +23,7 @@ const FRAME: usize = 512;
 const MAX_CHUNK: u8 = 20;
 pub const SLOTS: u8 = 8;
 const SLOTS_N: usize = SLOTS as usize;
+const LAYERS: usize = 16;
 /// Fake timing of one sector write (erase + program), as reported.
 pub const WRITE_MS: u16 = 48;
 
@@ -34,6 +35,8 @@ pub struct Flash {
     pub slots: [Option<Buf>; SLOTS_N],
     /// Startup mode and slot; `None`: no header (keymap default).
     pub boot: Option<(u8, u8)>,
+    /// Stored layer map.
+    pub layers: [Option<u8>; LAYERS],
 }
 
 #[expect(clippy::struct_excessive_bools, reason = "independent fault knobs")]
@@ -44,6 +47,12 @@ pub struct FakeFirmware {
     pub flash: Flash,
     pub mode: u8,
     pub active_slot: u8,
+    /// RAM layer map.
+    pub layers: [Option<u8>; LAYERS],
+    /// Highest active layer (set by the test, as a held `MO()`).
+    pub layer: u8,
+    /// Reported protocol minor (2: module 0.2, no layer map).
+    pub proto_minor: u8,
     last_write_ms: u16,
     /// Flash writes done (sectors erased), to check previews never write.
     pub sector_writes: u32,
@@ -78,7 +87,10 @@ impl FakeFirmware {
             pending: VecDeque::new(),
             staging: [0; FRAME],
             ram: flash.slots,
+            layers: flash.layers,
             flash,
+            layer: 0,
+            proto_minor: 3,
             mode: Mode::Firmware as u8,
             active_slot: 0,
             last_write_ms: 0,
@@ -106,7 +118,11 @@ impl FakeFirmware {
     }
 
     /// What the module draws, `None` in FIRMWARE mode (the keymap draws).
+    /// The active layer's slot wins (simplified: no "explicit mode" rule).
     pub fn screen(&self) -> Option<&[u8]> {
+        if let Some(slot) = self.layer_slot() {
+            return self.ram[usize::from(slot)].as_ref().map(<Buf>::as_slice);
+        }
         if self.mode == Mode::Slot as u8 {
             self.ram[usize::from(self.active_slot)]
                 .as_ref()
@@ -114,6 +130,14 @@ impl FakeFirmware {
         } else {
             None
         }
+    }
+
+    fn layer_slot(&self) -> Option<u8> {
+        self.layers
+            .get(usize::from(self.layer))
+            .copied()
+            .flatten()
+            .filter(|&s| self.ram[usize::from(s)].is_some())
     }
 
     /// The `GET_INFO` this firmware answers.
@@ -143,7 +167,9 @@ impl FakeFirmware {
             Some(Command::SetMode) => self.set_mode(r),
             Some(Command::ReadChunk) => self.read_chunk(r),
             Some(Command::EraseStorage) => self.erase(r),
-            None => Status::UnknownCommand,
+            Some(Command::GetLayerMap) if self.proto_minor >= 3 => self.get_layer_map(r),
+            Some(Command::SetLayerMap) if self.proto_minor >= 3 => self.set_layer_map(r),
+            _ => Status::UnknownCommand,
         };
         r[offset::STATUS] = status as u8;
     }
@@ -156,17 +182,23 @@ impl FakeFirmware {
 
     fn get_info(&self, r: &mut Report) -> Status {
         r[5..].fill(0);
-        r[6] = 2;
+        r[6] = self.proto_minor;
         r[7..9].copy_from_slice(&WIDTH.to_le_bytes());
         r[9..11].copy_from_slice(&HEIGHT.to_le_bytes());
         r[12] = super::PIXEL_FORMAT_SSD1306;
         r[13] = SLOTS;
         r[14..18].copy_from_slice(&u32::try_from(FRAME).unwrap_or(0).to_le_bytes());
         r[18] = MAX_CHUNK;
+        let mut caps = if self.proto_minor >= 3 {
+            capability::LAYER_MAP
+        } else {
+            0
+        };
         if self.storage {
-            r[19..21].copy_from_slice(&capability::PERSISTENT_STORAGE.to_le_bytes());
+            caps |= capability::PERSISTENT_STORAGE;
         }
-        r[21..24].copy_from_slice(&[0, 2, 0]);
+        r[19..21].copy_from_slice(&caps.to_le_bytes());
+        r[21..24].copy_from_slice(&[0, self.proto_minor, 0]);
         r[24] = self.mode;
         r[25] = self.active_slot;
         if self.storage {
@@ -325,11 +357,62 @@ impl FakeFirmware {
         Status::Ok
     }
 
+    fn get_layer_map(&self, r: &mut Report) -> Status {
+        r[5..].fill(0);
+        r[5] = 16;
+        r[6] = self.layer;
+        r[7] = self.layer_slot().unwrap_or(NO_SLOT);
+        for (i, s) in self.layers.iter().enumerate() {
+            r[8 + i] = s.unwrap_or(NO_SLOT);
+        }
+        Status::Ok
+    }
+
+    fn set_layer_map(&mut self, r: &mut Report) -> Status {
+        let (layer, slot, flags) = (usize::from(r[5]), r[6], r[7]);
+        let known = if self.storage {
+            set_layer_flag::PERSIST
+        } else {
+            0
+        };
+        if flags & !known != 0 {
+            return Status::Unsupported;
+        }
+        if layer >= LAYERS {
+            return Status::OutOfRange;
+        }
+        let slot = (slot != NO_SLOT).then_some(slot);
+        if let Some(s) = slot {
+            match self.ram.get(usize::from(s)) {
+                None => return Status::BadSlot,
+                Some(None) => return Status::EmptySlot,
+                Some(Some(_)) => {}
+            }
+        }
+        if flags & set_layer_flag::PERSIST != 0 {
+            if slot.is_some_and(|s| self.flash.slots[usize::from(s)].is_none()) {
+                return Status::EmptySlot;
+            }
+            let same = self.flash.layers[layer] == slot;
+            self.report_write(r, !same);
+            if !same {
+                if self.worn_out {
+                    return Status::StorageError;
+                }
+                self.flash.layers[layer] = slot;
+            }
+        }
+        self.layers[layer] = slot;
+        Status::Ok
+    }
+
     fn erase(&mut self, r: &mut Report) -> Status {
         if r[5..9] != ERASE_KEY || !self.storage {
             return Status::Unsupported;
         }
-        let dirty = self.flash.boot.is_some() || self.stored_mask() != 0;
+        let dirty = self.flash.boot.is_some()
+            || self.stored_mask() != 0
+            || self.flash.layers.iter().any(Option::is_some);
         self.flash = Flash::default();
         self.report_write(r, dirty);
         Status::Ok

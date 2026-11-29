@@ -4,56 +4,28 @@
 //! the desktop GUI). It only moves reports; the protocol rules are in
 //! [`Exchange`].
 
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use super::exchange::{Exchange, Step, TIMEOUT_MS};
+use super::exchange::{Exchange, TIMEOUT_MS};
 use super::{Boot, DEFAULT_CHANNEL, DisplayInfo, Mode, Seq, Source, WriteReport};
-use crate::transport::Transport;
+use crate::transport::{Operation, Transport, run_blocking};
 use crate::{Frame, Result};
 
 /// Default wait for each answer ([`TIMEOUT_MS`]); requests that write the
 /// flash wait proportionally longer ([`Exchange::timeout_ms`]).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_millis(TIMEOUT_MS as u64);
 
-/// Pause before re-sending a request.
-const RETRY_DELAY: Duration = Duration::from_millis(20);
-
-/// Runs `ex` to completion over `transport`, waiting up to `timeout` for
-/// each ordinary answer (scaled up for flash writes, see
-/// [`Exchange::timeout_ms`]); `progress(done, total)` after each step.
+/// Runs `op` (a display [`Exchange`], a keymap read…) to completion over
+/// `transport`, waiting up to `timeout` for each ordinary answer (scaled up
+/// for flash writes, see [`Exchange::timeout_ms`]); `progress(done, total)`
+/// after each step.
 pub fn run(
     transport: &mut impl Transport,
-    ex: &mut Exchange,
+    op: &mut impl Operation,
     timeout: Duration,
-    mut progress: impl FnMut(usize, usize),
+    progress: impl FnMut(usize, usize),
 ) -> Result<()> {
-    while let Some(req) = ex.request().copied() {
-        transport.write(&req)?;
-        let wait = timeout * ex.timeout_ms() / TIMEOUT_MS;
-        let answer = wait_for(transport, ex, wait)?;
-        if ex.handle(answer.as_ref())? == Step::Retry {
-            std::thread::sleep(RETRY_DELAY);
-        }
-        let (done, total) = ex.progress();
-        progress(done, total);
-    }
-    Ok(())
-}
-
-fn wait_for(
-    transport: &mut impl Transport,
-    ex: &Exchange,
-    timeout: Duration,
-) -> Result<Option<crate::transport::Report>> {
-    let deadline = Instant::now() + timeout;
-    while let Some(left) = deadline.checked_duration_since(Instant::now()) {
-        match transport.read(left)? {
-            Some(resp) if ex.matches(&resp) => return Ok(Some(resp)),
-            Some(_) => {}
-            None => break,
-        }
-    }
-    Ok(None)
+    run_blocking(transport, op, |ms| timeout * ms / TIMEOUT_MS, progress)
 }
 
 /// Talks to the `keebscreen` firmware module.
@@ -147,6 +119,26 @@ impl<T: Transport> DisplayClient<T> {
     /// Erases every stored frame; the keyboard starts with its default image.
     pub fn erase_storage(&mut self, info: &DisplayInfo) -> Result<WriteReport> {
         let mut ex = Exchange::erase_storage(self.channel, &mut self.seq, info)?;
+        self.run(&mut ex, |_, _| {})?;
+        Ok(ex.write_report())
+    }
+
+    /// The layer → slot map and the active layer (read-only).
+    pub fn layer_map(&mut self, info: &DisplayInfo) -> Result<super::LayerMap> {
+        let mut ex = Exchange::get_layer_map(self.channel, &mut self.seq, info)?;
+        self.run(&mut ex, |_, _| {})?;
+        ex.layer_map().ok_or(crate::Error::Timeout)
+    }
+
+    /// Gives `layer` the image of `slot` (`None`: none); `persist` stores it.
+    pub fn set_layer(
+        &mut self,
+        info: &DisplayInfo,
+        layer: u8,
+        slot: Option<u8>,
+        persist: bool,
+    ) -> Result<WriteReport> {
+        let mut ex = Exchange::set_layer(self.channel, &mut self.seq, info, layer, slot, persist)?;
         self.run(&mut ex, |_, _| {})?;
         Ok(ex.write_report())
     }
@@ -376,6 +368,7 @@ mod tests {
         let mut c = client(FakeFirmware::with_flash(super::super::fake::Flash {
             slots: [Some([0xAA; 512]), None, None, None, None, None, None, None],
             boot: Some((Mode::Slot as u8, 0)),
+            layers: [None; 16],
         }));
         let info = c.info().unwrap();
         assert!(c.erase_storage(&info).unwrap().written);
@@ -486,6 +479,69 @@ mod tests {
         let fw = c.into_inner();
         assert_eq!(fw.sector_writes, 0);
         assert!(fw.power_cycle().screen().is_none());
+    }
+
+    #[test]
+    fn layer_images() {
+        let mut c = client(FakeFirmware::new());
+        let info = c.info().unwrap();
+        assert!(info.has_layer_map());
+        c.save_frame(&info, &frame(11), 1, false, |_, _| {})
+            .unwrap();
+        // Only previewed: can't be stored for a layer.
+        c.send_frame(&info, &frame(12), 2, |_, _| {}).unwrap();
+        assert_eq!(
+            c.set_layer(&info, 1, Some(2), true),
+            Err(Error::DisplayStatus {
+                command: "SET_LAYER_MAP",
+                status: StatusCode(Status::EmptySlot as u8),
+            })
+        );
+        assert_eq!(
+            c.set_layer(&info, 1, Some(1), true).unwrap(),
+            written(u32::from(WRITE_MS))
+        );
+        assert_eq!(
+            c.set_layer(&info, 1, Some(1), true).unwrap(),
+            WriteReport::default()
+        );
+        let map = c.layer_map(&info).unwrap();
+        assert_eq!((map.slot(0), map.slot(1)), (None, Some(1)));
+        assert_eq!(map.active_layer, 0);
+
+        let mut fw = c.into_inner().power_cycle();
+        fw.layer = 1;
+        assert_eq!(
+            decode_ssd1306_pages(fw.screen().unwrap(), 128, 32).unwrap(),
+            frame(11)
+        );
+        let mut c = client(fw);
+        let map = c.layer_map(&info).unwrap();
+        assert_eq!((map.active_layer, map.layer_slot), (1, Some(1)));
+        c.set_layer(&info, 1, None, true).unwrap();
+        assert!(c.into_inner().screen().is_none());
+    }
+
+    #[test]
+    fn layer_map_needs_module_0_3() {
+        let mut fw = FakeFirmware::new();
+        fw.proto_minor = 2;
+        let mut c = client(fw);
+        let info = c.info().unwrap();
+        info.check_supported().unwrap();
+        assert!(matches!(
+            c.layer_map(&info),
+            Err(Error::DisplayUnsupported(_))
+        ));
+        let mut fw = FakeFirmware::new();
+        fw.storage = false;
+        let mut c = client(fw);
+        let info = c.info().unwrap();
+        assert!(matches!(
+            c.set_layer(&info, 0, None, true),
+            Err(Error::DisplayUnsupported(_))
+        ));
+        assert!(c.set_layer(&info, 0, None, false).is_ok());
     }
 
     #[test]

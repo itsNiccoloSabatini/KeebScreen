@@ -70,6 +70,77 @@ pub trait Transport {
     fn read(&mut self, timeout: Duration) -> Result<Option<Report>>;
 }
 
+/// What a backend should do after [`Operation::handle`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Step {
+    /// Send the next request (or stop, if [`Operation::request`] is `None`).
+    Next,
+    /// Send the same request again, after a short pause.
+    Retry,
+}
+
+/// A sans-IO request/response operation (a display exchange, a keymap
+/// read…). Every backend runs it the same way and only moves reports:
+///
+/// ```text
+/// while let Some(req) = op.request() {
+///     send(req);
+///     let answer = wait_for(op.timeout_ms(), |r| op.matches(r)); // None on timeout
+///     op.handle(answer.as_ref())?;                               // Retry: wait a bit
+/// }
+/// ```
+pub trait Operation {
+    /// The request to send now; `None` once the operation is complete.
+    fn request(&self) -> Option<&Report>;
+    /// Whether `resp` answers the current request (other programs may share
+    /// the interface: reports that don't match are ignored).
+    fn matches(&self, resp: &Report) -> bool;
+    /// How long to wait for the answer to the current request.
+    fn timeout_ms(&self) -> u32;
+    /// Reacts to the answer to the current request; `None` means it timed out.
+    fn handle(&mut self, resp: Option<&Report>) -> Result<Step>;
+    /// Requests answered so far and the total (an estimate while unknown).
+    fn progress(&self) -> (usize, usize);
+}
+
+/// Pause before re-sending a request.
+pub const RETRY_DELAY_MS: u64 = 20;
+
+/// Runs `op` to completion over a blocking transport. `scale` turns the
+/// operation's timeout into the actual wait; `progress(done, total)` after
+/// each step.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn run_blocking(
+    transport: &mut impl Transport,
+    op: &mut impl Operation,
+    scale: impl Fn(u32) -> Duration,
+    mut progress: impl FnMut(usize, usize),
+) -> Result<()> {
+    use std::time::Instant;
+
+    while let Some(req) = op.request().copied() {
+        transport.write(&req)?;
+        let deadline = Instant::now() + scale(op.timeout_ms());
+        let mut answer = None;
+        while let Some(left) = deadline.checked_duration_since(Instant::now()) {
+            match transport.read(left)? {
+                Some(resp) if op.matches(&resp) => {
+                    answer = Some(resp);
+                    break;
+                }
+                Some(_) => {}
+                None => break,
+            }
+        }
+        if op.handle(answer.as_ref())? == Step::Retry {
+            std::thread::sleep(Duration::from_millis(RETRY_DELAY_MS));
+        }
+        let (done, total) = op.progress();
+        progress(done, total);
+    }
+    Ok(())
+}
+
 /// Native backend over `hidapi`.
 #[cfg(feature = "hidapi")]
 pub mod native {

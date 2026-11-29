@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 
-//! `KeebScreen` display protocol, see `docs/protocol.md` (draft v0.2).
+//! `KeebScreen` display protocol, see `docs/protocol.md` (draft v0.3).
 //!
 //! This module builds and parses reports (pure functions). [`exchange`]
 //! turns them into sans-IO operations with retries, shared by every
@@ -10,6 +10,7 @@
 //! Flash writes only happen through the explicit storage operations
 //! ([`exchange::Exchange::upload`] with `persist`,
 //! [`exchange::Exchange::set_mode`] with `persist`,
+//! [`exchange::Exchange::set_layer`] with `persist`,
 //! [`exchange::Exchange::erase_storage`]); previews stay in RAM.
 
 use std::fmt;
@@ -24,9 +25,13 @@ pub mod exchange;
 #[cfg(test)]
 mod fake;
 
-/// Protocol version this host speaks. While the major is 0 (draft) the
-/// minor must match exactly.
-pub const PROTO_VERSION: (u8, u8) = (0, 2);
+/// Newest protocol version this host speaks.
+pub const PROTO_VERSION: (u8, u8) = (0, 3);
+
+/// Oldest minor version (of [`PROTO_VERSION`]'s major) this host still
+/// drives. While the major is 0 (draft) only these exact minors are known:
+/// 0.2 (module 0.2.x) lacks the layer map, everything else is the same.
+pub const PROTO_MIN_MINOR: u8 = 2;
 
 /// Data bytes that fit in one `WRITE_CHUNK` (bytes 12..32).
 pub const CHUNK_DATA_MAX: usize = REPORT_SIZE - 12;
@@ -38,7 +43,18 @@ pub const PIXEL_FORMAT_SSD1306: u8 = 0x01;
 pub mod capability {
     pub const PERSISTENT_STORAGE: u16 = 1 << 0;
     pub const ANIMATIONS: u16 = 1 << 1;
+    /// `GET_LAYER_MAP`/`SET_LAYER_MAP` (protocol 0.3+).
+    pub const LAYER_MAP: u16 = 1 << 2;
 }
+
+/// `SET_LAYER_MAP` flags.
+pub mod set_layer_flag {
+    /// Also store the entry in flash (needs [`super::capability::PERSISTENT_STORAGE`]).
+    pub const PERSIST: u8 = 1 << 0;
+}
+
+/// "No slot" in the layer map.
+pub const NO_SLOT: u8 = 0xFF;
 
 /// `COMMIT` flags.
 pub mod commit_flag {
@@ -94,6 +110,8 @@ pub enum Command {
     SetMode = 0x04,
     ReadChunk = 0x05,
     EraseStorage = 0x08,
+    GetLayerMap = 0x09,
+    SetLayerMap = 0x0A,
 }
 
 /// Status codes returned by the firmware (byte 3).
@@ -173,6 +191,8 @@ impl Command {
             Self::SetMode => "SET_MODE",
             Self::ReadChunk => "READ_CHUNK",
             Self::EraseStorage => "ERASE_STORAGE",
+            Self::GetLayerMap => "GET_LAYER_MAP",
+            Self::SetLayerMap => "SET_LAYER_MAP",
         }
     }
 
@@ -185,6 +205,8 @@ impl Command {
             0x04 => Self::SetMode,
             0x05 => Self::ReadChunk,
             0x08 => Self::EraseStorage,
+            0x09 => Self::GetLayerMap,
+            0x0A => Self::SetLayerMap,
             _ => return None,
         })
     }
@@ -192,7 +214,7 @@ impl Command {
     /// VIA command the request travels in: queries use `get_value`.
     fn via_cmd(self) -> u8 {
         match self {
-            Self::GetInfo | Self::ReadChunk => command::CUSTOM_GET_VALUE,
+            Self::GetInfo | Self::ReadChunk | Self::GetLayerMap => command::CUSTOM_GET_VALUE,
             _ => command::CUSTOM_SET_VALUE,
         }
     }
@@ -352,15 +374,22 @@ impl DisplayInfo {
         )
     }
 
-    /// Checks that this host can drive the display: same protocol version
-    /// (exact while it is a draft), SSD1306 pages, panel not rotated
+    /// Whether the module shows a slot per layer (`GET_LAYER_MAP`).
+    #[must_use]
+    pub fn has_layer_map(&self) -> bool {
+        self.proto_minor >= 3 && self.capabilities & capability::LAYER_MAP != 0
+    }
+
+    /// Checks that this host can drive the display: a protocol version it
+    /// knows (exactly, while it is a draft), SSD1306 pages, panel not rotated
     /// relative to the buffer, at least one slot that holds a frame.
     pub fn check_supported(&self) -> Result<()> {
         let unsupported = |why: String| Err(Error::DisplayUnsupported(why));
         let (major, minor) = PROTO_VERSION;
-        if self.proto_major != major || (major == 0 && self.proto_minor != minor) {
+        let known = (PROTO_MIN_MINOR..=minor).contains(&self.proto_minor);
+        if self.proto_major != major || (major == 0 && !known) {
             return unsupported(format!(
-                "protocol {}.{}, this app speaks {major}.{minor}",
+                "protocol {}.{}, this app speaks {major}.{PROTO_MIN_MINOR} to {major}.{minor}",
                 self.proto_major, self.proto_minor
             ));
         }
@@ -534,6 +563,61 @@ pub fn erase_storage_request(channel: u8, seq: u8) -> Report {
     r
 }
 
+/// The layer → slot map (`GET_LAYER_MAP` response).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LayerMap {
+    /// Highest active layer on the keyboard right now.
+    pub active_layer: u8,
+    /// Slot on screen because of the active layer, if any.
+    pub layer_slot: Option<u8>,
+    /// Slot of each layer the map covers (index = layer).
+    pub slots: Vec<Option<u8>>,
+}
+
+impl LayerMap {
+    /// Slot of `layer`; `None` for no slot or a layer past the map.
+    #[must_use]
+    pub fn slot(&self, layer: u8) -> Option<u8> {
+        self.slots.get(usize::from(layer)).copied().flatten()
+    }
+}
+
+/// `GET_LAYER_MAP` request (read-only).
+#[must_use]
+pub fn get_layer_map_request(channel: u8, seq: u8) -> Report {
+    request(channel, seq, Command::GetLayerMap)
+}
+
+/// `SET_LAYER_MAP` request: `slot` (`None`: no slot) for `layer`; with
+/// [`set_layer_flag::PERSIST`] the entry is also stored in flash.
+#[must_use]
+pub fn set_layer_map_request(
+    channel: u8,
+    seq: u8,
+    layer: u8,
+    slot: Option<u8>,
+    flags: u8,
+) -> Report {
+    let mut r = request(channel, seq, Command::SetLayerMap);
+    r[5] = layer;
+    r[6] = slot.unwrap_or(NO_SLOT);
+    r[7] = flags;
+    r
+}
+
+/// Parses a successful `GET_LAYER_MAP` response: byte 5 map size (≤ 16),
+/// 6 active layer, 7 slot shown because of it, 8.. one slot per layer.
+#[must_use]
+pub fn parse_layer_map(resp: &Report) -> LayerMap {
+    let opt = |b: u8| (b != NO_SLOT).then_some(b);
+    let size = usize::from(resp[5]).min(REPORT_SIZE - 8);
+    LayerMap {
+        active_layer: resp[6],
+        layer_slot: opt(resp[7]),
+        slots: resp[8..8 + size].iter().map(|&b| opt(b)).collect(),
+    }
+}
+
 /// Whether `req` may write the flash (and so take longer to answer).
 #[must_use]
 pub fn writes_storage(req: &Report) -> bool {
@@ -541,6 +625,7 @@ pub fn writes_storage(req: &Report) -> bool {
         Some(Command::Commit) => req[13] & commit_flag::PERSIST != 0,
         Some(Command::SetMode) => req[9] & set_mode_flag::PERSIST != 0,
         Some(Command::EraseStorage) => true,
+        Some(Command::SetLayerMap) => req[7] & set_layer_flag::PERSIST != 0,
         _ => false,
     }
 }
@@ -832,6 +917,10 @@ mod tests {
                 ..base.clone()
             },
             DisplayInfo {
+                proto_minor: 4,
+                ..base.clone()
+            },
+            DisplayInfo {
                 pixel_format: 2,
                 ..base.clone()
             },
@@ -853,6 +942,45 @@ mod tests {
                 Err(Error::DisplayUnsupported(_))
             ));
         }
+    }
+
+    #[test]
+    fn layer_map_layouts() {
+        let r = set_layer_map_request(DEFAULT_CHANNEL, 4, 1, Some(2), set_layer_flag::PERSIST);
+        assert_eq!(&r[..8], &[0x07, 0x4B, 0x0A, 0xFF, 4, 1, 2, 1]);
+        assert!(writes_storage(&r));
+        let r = set_layer_map_request(DEFAULT_CHANNEL, 4, 3, None, 0);
+        assert_eq!(r[6], NO_SLOT);
+        assert!(!writes_storage(&r));
+        let r = get_layer_map_request(DEFAULT_CHANNEL, 5);
+        assert_eq!(&r[..5], &[0x08, 0x4B, 0x09, 0xFF, 5]);
+
+        let mut resp = r;
+        resp[3] = 0;
+        resp[5] = 16;
+        resp[6] = 1;
+        resp[7] = 2;
+        resp[8..24].fill(NO_SLOT);
+        resp[9] = 2;
+        let map = parse_layer_map(&resp);
+        assert_eq!(map.active_layer, 1);
+        assert_eq!(map.layer_slot, Some(2));
+        assert_eq!(map.slots.len(), 16);
+        assert_eq!(
+            (map.slot(0), map.slot(1), map.slot(40)),
+            (None, Some(2), None)
+        );
+    }
+
+    #[test]
+    fn protocol_0_2_still_supported() {
+        let mut info = info_128x32();
+        info.capabilities = capability::LAYER_MAP;
+        info.check_supported().unwrap();
+        assert!(!info.has_layer_map()); // 0.2 has no layer map
+        info.proto_minor = 3;
+        info.check_supported().unwrap();
+        assert!(info.has_layer_map());
     }
 
     #[test]
