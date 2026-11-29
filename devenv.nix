@@ -8,6 +8,7 @@
 let
   # Loaded at runtime (dlopen) by the native GUI (winit + wgpu).
   guiRuntimeLibs = with pkgs; [
+    dbus # rfd opens libdbus-1 at runtime for the xdg-desktop-portal file dialogs
     libGL
     libxkbcommon
     vulkan-loader
