@@ -11,6 +11,29 @@ First development snapshot.
 
 ### Added
 
+- **Phase 2 — keymap reading and an image per layer**:
+  - core `via`: read-only VIA 9 / Vial 6 operations (sans-IO, tested
+    against a fake vial-qmk keyboard): Vial definition (xz + JSON, KLE
+    layout with kle-serial's legend rules, layout options as vial-gui
+    reads them), layer count, keymap buffer, unlock status, matrix state;
+    keycode names from a table generated from the vial-qmk submodule
+    (`tools/gen_keycodes.py`, QMK keycodes 0.0.7), composite keycodes
+    (`MO`/`TG`/`TO`/`LT`/`LM`/`OSL`/`TT`/`DF`/`PDF`, mod-tap, modifiers,
+    one-shot mods, tap dance) decoded, hex for unknown ones; JSON export;
+    the device probe reads the layer count;
+  - firmware module 0.3.0, protocol 0.3: `GET_LAYER_MAP`/`SET_LAYER_MAP`,
+    layer map record in page 1 of the storage header sector (regions
+    written by 0.2 keep working), the slot of the highest active layer
+    shown when it changes, capability bit 2; C tests for layer changes,
+    corrupted or foreign maps and power cuts while writing the map;
+  - core `display`: layer map exchanges and client calls, still drives
+    0.2 modules;
+  - CLI: `keymap show [--layer N]`, `keymap export <file>`,
+    `display layer <layer> <slot|none>`, layer map in `display info`;
+  - GUI: Keymap section (real layout, layer tabs, labels, tooltip with
+    QMK name and value, key tester, active layer, "Read-only" banner),
+    layer images in Display with thumbnails, native and WebHID;
+  - `docs/hardware-tests.md`: manual test checklist per phase.
 - **Display, phase 1b — startup image saved in flash** (protocol 0.2,
   module 0.2.0):
   - firmware: dedicated storage region set by the board
@@ -94,6 +117,13 @@ First development snapshot.
   `restore`, …), git hooks and lints.
 
 ### Changed
+
+- Devices: the serial label is hidden when empty, "no answer" badges say
+  how long the keyboard had to answer, the layer count is shown.
+- The restore confirmation (and the docs) say that a full backup also
+  brings back the saved images and the Vial keymap of that moment.
+- Core: one `transport::Operation` trait and runner for display exchanges
+  and VIA reads; the GUI runs every device job through it.
 
 - Project renamed from KeebDisplay to **KeebScreen**.
 - Whole repository licensed under **GPL-2.0-or-later** (previously

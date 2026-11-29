@@ -137,10 +137,10 @@ after the keymap and right before the HID system/consumer usage tables.
 
 | Item                                      | How to check on the device                                      |
 | ----------------------------------------- | --------------------------------------------------------------- |
-| Physical position of each matrix key      | press each key with a CircuitPython matrix scan                 |
+| Physical position of each matrix key      | GUI → Keymap → Key tester: press each key                       |
 | Pro Micro silkscreen labels on this clone | photo, or continuity from row/col traces to the pins            |
 | Logical EEPROM size                       | not needed if we keep the QMK defaults                          |
-| Keymap currently stored in EEPROM         | replay the wear-leveling log (`0x1FF008`), or read it with Vial |
+| Keymap currently stored in EEPROM         | `keebscreen keymap show` (read-only)                            |
 
 ## Reproducing the analysis
 
@@ -192,11 +192,12 @@ defaults above. The old keymap is still in your full backup.
 
 The `vial` keymap includes the [`keebscreen` module](../../firmware/modules/keebscreen/README.md)
 (`rules.mk` includes `keebscreen.mk`, `oled_task_user()` calls
-`keebscreen_oled_task()` first). It answers `GET_INFO` with 128×32,
-rotation 0 (QMK's `OLED_ROTATION_180` is compensated by the driver), 8 slots
-of 512 bytes, persistent storage. A frame that is only *sent* replaces the
-logo until **Reset to default** or a power cycle; a *saved* one stays in
-flash and can be the startup image.
+`keebscreen_oled_task()` first). Module 0.3.0 answers `GET_INFO` with
+128×32, rotation 0 (QMK's `OLED_ROTATION_180` is compensated by the
+driver), 8 slots of 512 bytes, persistent storage and layer images. A frame
+that is only *sent* replaces the logo until **Reset to default** or a power
+cycle; a *saved* one stays in flash and can be the startup image or the
+image of a layer (layers 0–3 here).
 
 #### Flash layout
 
@@ -204,7 +205,7 @@ flash and can be the startup image.
 | --------------------- | ------- | ---------------------------------------------- |
 | `0x000000`–`0x00C3AB` | ~49 KiB | firmware image (boot2, code, initialised data) |
 | …                     | free    |                                                |
-| `0x1F0000`–`0x1F0FFF` | 4 KiB   | KeebScreen header (startup choice)             |
+| `0x1F0000`–`0x1F0FFF` | 4 KiB   | KeebScreen header (startup choice, layer map)  |
 | `0x1F1000`–`0x1F8FFF` | 32 KiB  | KeebScreen slots 0–7, one sector each          |
 | `0x1F9000`–`0x1FDFFF` | 20 KiB  | free (gap)                                     |
 | `0x1FE000`–`0x1FFFFF` | 8 KiB   | wear-leveling EEPROM: Vial keymap and settings |
@@ -217,7 +218,8 @@ base comes from `wear_leveling_rp2040_flash_config.h` (2 MiB − 8 KiB, as
 `PICO_FLASH_SIZE_BYTES` is 2 MiB) and a `_Static_assert` stops the build if
 the two overlap. `picotool load` only writes the sectors the UF2 covers, so
 flashing a new build keeps the saved images (TODO: confirm on the device,
-step 8 below), while `just restore` of a full backup replaces them.
+step 8 below), while `just restore` of a full backup brings back the images
+and the Vial keymap of that backup.
 
 Saving a slot erases one sector: the keyboard is frozen for one sector erase
 (datasheet: 45 ms typical, 400 ms max on a W25Q16JV; the flash chip on this
@@ -226,7 +228,9 @@ board is TODO, not identified). `display info` shows the measured time.
 #### Test procedure
 
 Rule 1 of `CLAUDE.md` applies: the first save from the running firmware
-needs the maintainer's OK.
+needs the maintainer's OK. The checklist with what is done and what is
+left, including layer images and the keymap reading, is
+[`docs/hardware-tests.md`](../../docs/hardware-tests.md).
 
 1. Back up first: Devices → Bootloader (BOOTSEL mode) → dump, or `just backup`.
 2. Hold BOOTSEL while plugging USB in, then `just flash`. The logo (or the

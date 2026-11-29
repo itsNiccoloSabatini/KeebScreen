@@ -16,18 +16,22 @@ firmware module gets the display section. See the [roadmap](docs/roadmap.md).
 
 🚧 **Early work in progress** (`0.1.0-alpha.1`). The app can detect
 keyboards, show images on the display of a keyboard running the
-`keebscreen` firmware module (as a live preview, or saved in its flash as
-the startup image), and back up and restore the flash of RP2040 boards; it
-doesn't change keymaps yet. What exists today:
+`keebscreen` firmware module (as a live preview, saved in its flash as the
+startup image, or one per layer), read the keymap of Vial keyboards, and
+back up and restore the flash of RP2040 boards; it doesn't change keymaps
+yet. What exists today:
 
-- the `keebscreen` **firmware module** (phases 1a–1b): live preview over raw
-  HID next to Vial, startup images saved in a dedicated flash region,
-  `keebscreen display info|send [--save]|reset|boot|erase`;
+- the `keebscreen` **firmware module** (phases 1a–2): live preview over raw
+  HID next to Vial, startup images saved in a dedicated flash region, an
+  image per layer, `keebscreen display info|send [--save]|reset|boot|layer|erase`;
+- **keymap reading** (read-only, VIA 9 / Vial 6): the keyboard's own
+  definition and layout, every layer, QMK keycode names, a live key tester;
+  `keebscreen keymap show|export` and the GUI Keymap section;
 - a desktop and web **GUI** (`keebscreen-gui`): device detection with
   VIA/Vial/KeebScreen badges, image conversion with a live OLED preview,
-  "Send to display" and a Display section with saved-image slots (native
-  and WebHID), and a
-  firmware explorer for flash dumps;
+  "Send to display", a Display section with saved-image slots and layer
+  images, a read-only Keymap section (native and WebHID), and a firmware
+  explorer for flash dumps;
 - firmware-dump analysis (`keebscreen dump render|extract`) to find and recover
   the original bitmap from *your own* firmware backup; the GUI can also read
   the dump itself from an RP2040 in BOOTSEL mode;
@@ -78,14 +82,14 @@ for what is known and what still needs verifying.
 <!-- TODO: replace with real screenshots -->
 > 📷 *Screenshots coming soon: Devices, Image, Firmware explorer.*
 
-| Section           | What it does                                                                                                                                                                                     |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed`                                                        |
-| Bootloader        | in Devices: dumps the flash of an RP2040 in BOOTSEL mode into dated backups, opens them in the explorer, restores one with read-back check                                                       |
-| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header; **Send to display** when a keyboard with the module is connected |
-| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`                                                                      |
-| Display           | enabled when a keyboard's `keebscreen` module answers: preview of the Image frame, **Send** (RAM), **Save as startup image** (flash), saved slots with thumbnails, restore default / erase       |
-| Keymap            | shown but disabled until phase 2 of the roadmap                                                                                                                                                  |
+| Section           | What it does                                                                                                                                                                                                   |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Devices           | lists raw HID interfaces (usage page `0xFF60` / usage `0x61`) and probes them read-only: `VIA v9`, `Vial v6`, `KeebScreen: not installed`                                                                      |
+| Bootloader        | in Devices: dumps the flash of an RP2040 in BOOTSEL mode into dated backups, opens them in the explorer, restores one with read-back check                                                                     |
+| Image             | open or drop a PNG/JPG/GIF, pick size, resize mode, dithering, inversion and rotation, export `.bin`, `.png` or a QMK C header; **Send to display** when a keyboard with the module is connected               |
+| Firmware explorer | browse a flash dump as SSD1306 pages at any width, select a region with the mouse, see its hexdump, extract `.bin` + `.png`                                                                                    |
+| Display           | enabled when a keyboard's `keebscreen` module answers: preview of the Image frame, **Send** (RAM), **Save as startup image** (flash), saved slots with thumbnails, restore default / erase, an image per layer |
+| Keymap            | enabled for VIA + Vial keyboards, read-only: the real layout from the keyboard's definition, a tab per layer (the active one marked), labels with the QMK name and value on hover, key tester                  |
 
 ```sh
 just gui                # native app (Linux, Windows, macOS)
@@ -112,7 +116,9 @@ board's; after confirmation it compares each sector the image covers, skips
 those already identical, erases, writes and reads back the others, then
 restarts the board. The write code is a separate module behind the
 `picoboot-write` feature, so the read path cannot erase anything. Restoring
-a full dump also brings back the keymap saved with VIA/Vial at that time. On
+a full dump also brings back, as they were at that time, the keymap saved
+with VIA/Vial and the images, startup choice and layer images saved with
+KeebScreen. On
 Linux the user needs access to `2e8a:0003`, e.g.
 
 ```text
@@ -156,8 +162,19 @@ keebscreen display info
 keebscreen display send logo.png --dither atkinson         # preview
 keebscreen display send logo.png --save --slot 1           # startup image
 keebscreen display boot default                            # keymap image at power-up
+keebscreen display layer 1 2                               # slot 2 while layer 1 is active
 keebscreen display erase                                   # asks first; --yes for scripts
 ```
+
+Read the keymap of a Vial keyboard (read-only):
+
+```sh
+keebscreen keymap show            # one grid per layer; --layer N for one
+keebscreen keymap export km.json  # QMK names and raw keycodes
+```
+
+Manual tests on the device are tracked in
+[docs/hardware-tests.md](docs/hardware-tests.md).
 
 Convert an image for a 128×32 display:
 

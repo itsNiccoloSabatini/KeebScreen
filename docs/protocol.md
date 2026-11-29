@@ -1,10 +1,12 @@
-# KeebScreen raw HID protocol — draft v0.2
+# KeebScreen raw HID protocol — draft v0.3
 
-> **Status: draft.** The `keebscreen` firmware module 0.2.0
+> **Status: draft.** The `keebscreen` firmware module 0.3.0
 > (`firmware/modules/keebscreen/`) and `keebscreen_core::display` implement
 > it. On `khor_mtt`: 8 slots of one 128×32 frame, with flash storage
-> (capability bit 0). A board without a storage region gets one RAM slot and
-> capabilities `0`. Field layouts may change until protocol version 1.0;
+> (capability bit 0) and layer images (bit 2). A board without a storage
+> region gets one RAM slot and capabilities `0x0004`. Version 0.3 only adds
+> to 0.2 (module 0.2.x): the layer map commands, capability bit 2 and the
+> layer map record. Field layouts may change until protocol version 1.0;
 > after that, the rules in [Versioning](#versioning) apply.
 
 ## Overview
@@ -21,13 +23,16 @@
 | blank                   | `SET_MODE OFF`                                                   |
 | read a slot back        | `READ_CHUNK` × n (from RAM or from storage)                      |
 | erase every saved image | `ERASE_STORAGE`                                                  |
+| image per layer         | `SET_LAYER_MAP` (with *persist*: kept in flash)                  |
+| active layer, layer map | `GET_LAYER_MAP`                                                  |
 
 After power-up the module loads every valid saved slot into RAM and shows
 the saved startup choice (mode `FIRMWARE` if there is none, or if what it
 points to doesn't validate). Without storage every slot starts empty.
 
 **The flash is only written on an explicit request**: `COMMIT` with
-*persist*, `SET_MODE` with *persist*, `ERASE_STORAGE`. A preview never
+*persist*, `SET_MODE` with *persist*, `SET_LAYER_MAP` with *persist*,
+`ERASE_STORAGE`. A preview never
 touches it, and identical content is not rewritten.
 
 KeebScreen uses QMK's raw HID interface, the same one VIA and Vial use. Its
@@ -80,7 +85,7 @@ Response payload:
 | 13     | `slot_count`         | number of image/animation slots                                                                 |
 | 14..17 | `slot_size` (u32)    | bytes per slot                                                                                  |
 | 18     | `max_chunk`          | max data bytes per WRITE_CHUNK (20 for 32-byte reports)                                         |
-| 19..20 | `capabilities` (u16) | bit 0: persistent storage available; bit 1: animations; others reserved, 0                      |
+| 19..20 | `capabilities` (u16) | bit 0: persistent storage available; bit 1: animations; bit 2: layer map (0.3+); others 0       |
 | 21..23 | `module_version`     | firmware module major, minor, patch                                                             |
 | 24     | `mode`               | current mode (see SET_MODE)                                                                     |
 | 25     | `active_slot`        | slot shown in `SLOT` mode                                                                       |
@@ -207,6 +212,44 @@ already blank. Response: write report (see COMMIT). Errors: `UNSUPPORTED`
 (wrong key, or no capability bit 0), `STORAGE_ERROR` (a sector isn't blank
 afterwards).
 
+### `0x09` GET_LAYER_MAP (`via_cmd = 0x08`, protocol 0.3+)
+
+Reads the layer → slot map and the active layer. Request payload: none.
+
+| Byte  | Field          | Notes                                                                          |
+| ----- | -------------- | ------------------------------------------------------------------------------ |
+| 5     | `size`         | layers the map covers (16: layers 0–15)                                        |
+| 6     | `active_layer` | `get_highest_layer(layer_state \| default_layer_state)` right now              |
+| 7     | `layer_slot`   | slot on screen because of the active layer, `0xFF` if none                     |
+| 8..23 | `slots`        | slot of layer 0..15 (`0xFF`: none); the map in effect (RAM, loaded from flash) |
+
+### `0x0A` SET_LAYER_MAP (`via_cmd = 0x07`, protocol 0.3+)
+
+| Byte | Field   | Notes                                          |
+| ---- | ------- | ---------------------------------------------- |
+| 5    | `layer` | 0..`size`−1                                    |
+| 6    | `slot`  | slot to show on that layer, `0xFF`: none       |
+| 7    | `flags` | bit 0: persist: also store this entry in flash |
+
+Without *persist* only the RAM map changes (like a preview). With it, that
+one entry is also stored (the other stored entries stay as they are) and
+the response carries a write report (see COMMIT); storing what the flash
+already holds writes nothing. If `layer` is the active layer the change
+shows at once.
+
+Errors: `OUT_OF_RANGE` (`layer ≥ size`), `BAD_SLOT`, `EMPTY_SLOT` (the slot
+has no RAM content; with *persist*, also a slot that isn't saved),
+`UNSUPPORTED` (persist without capability bit 0, unknown flag bit),
+`STORAGE_ERROR`. On an error nothing changes.
+
+**What the screen shows.** Whenever the active layer changes, the module
+shows that layer's slot; a layer without one shows what the mode says (the
+startup choice, or the last `COMMIT` *show* / `SET_MODE`). An explicit
+`SET_MODE` or `COMMIT` with *show* wins until the next layer change. Layer
+0's slot is the base layer's image: it is shown at power-up too, in place
+of the startup image. A slot that holds nothing (e.g. its saved copy got
+corrupted) counts as no slot. Layers ≥ 16 have no slot.
+
 ### Reserved command IDs
 
 `0x06` TEXT, `0x07` BRIGHTNESS are reserved for later versions. `0x00` and
@@ -259,10 +302,10 @@ the firmware image and from the wear-leveling area where Vial keeps the
 keymap. Each part has its own 4 KiB sector, so writing one never touches
 another:
 
-| Sector | Content                                                    |
-| ------ | ---------------------------------------------------------- |
-| 0      | header record (page 0)                                     |
-| 1 + n  | slot n: slot record (page 0), frame data from page 1 (256) |
+| Sector | Content                                                                    |
+| ------ | -------------------------------------------------------------------------- |
+| 0      | header record (page 0), layer map record (page 1, only if a layer has one) |
+| 1 + n  | slot n: slot record (page 0), frame data from page 1 (256)                 |
 
 Records are 32 bytes, multi-byte fields little-endian, unused bytes zero:
 
@@ -282,6 +325,23 @@ Records are 32 bytes, multi-byte fields little-endian, unused bytes zero:
 | 20..27 | 0                     | 0                        |
 | 28..31 | CRC-32 of bytes 0..27 | CRC-32 of bytes 0..27    |
 
+Layer map record (module 0.3+), same common fields:
+
+| Byte   | Field                                                                 |
+| ------ | --------------------------------------------------------------------- |
+| 0..3   | magic `"KSLY"`                                                        |
+| 4..10  | format version (`1`), record size (`32`), width, height, pixel format |
+| 11     | `slot_count`                                                          |
+| 12..13 | frame size (u16)                                                      |
+| 14..15 | mask (u16): bit n set = layer n has a slot                            |
+| 16..23 | slot of layer n in nibble n (low nibble first: byte 16 = layers 0, 1) |
+| 24..27 | 0                                                                     |
+| 28..31 | CRC-32 of bytes 0..27                                                 |
+
+A region written by module 0.2 has no layer map record (page 1 is erased):
+module 0.3 reads it as "no layer has a slot" and keeps the startup choice
+and the slots. Module 0.2 ignores page 1.
+
 Rules that keep the display working whatever happens:
 
 - **Validation at power-up.** A record counts only if magic, format version,
@@ -294,6 +354,10 @@ Rules that keep the display working whatever happens:
   and programs the header. A power cut at any point leaves a record that
   doesn't validate (or the previous one, if the erase hadn't started): the
   keyboard shows the default image or the previous one, never a broken one.
+- **Header sector.** The startup choice and the layer map share sector 0:
+  changing either rewrites both (erase, layer map record, header record),
+  and only when what they mean changes. A power cut in between leaves the
+  missing record invalid: default image at startup, or no layer images.
 - **Firmware updates.** Flashing a new build doesn't touch the region, and a
   build with the same format version and geometry keeps using the saved
   images. A different format or geometry ignores them (the next save
@@ -383,7 +447,7 @@ Implemented in `keebscreen_core::display::exchange`, shared by every backend:
 - each request gets a new `seq`; a report is an answer only if VIA command
   (or `id_unhandled`), channel, command and `seq` match;
 - answer timeouts: 500 ms; 2 s for a request that writes one sector
-  (`COMMIT`/`SET_MODE` with *persist*); 10 s for `ERASE_STORAGE`;
+  (`COMMIT`/`SET_MODE`/`SET_LAYER_MAP` with *persist*); 10 s for `ERASE_STORAGE`;
 - retried up to 5 times: no answer in time, status still `0xFF` (Vial
   unlock in progress), `BUSY`, `CRC_MISMATCH` on `WRITE_CHUNK`, and a
   `READ_CHUNK` answer whose CRC doesn't match. Retrying a storage request is
@@ -391,14 +455,17 @@ Implemented in `keebscreen_core::display::exchange`, shared by every backend:
 - `CRC_MISMATCH` on `COMMIT` and every other error stop the operation;
 - `id_unhandled` in byte 0 means the module is not installed;
 - the host only talks to a module whose `proto_major.proto_minor` it knows
-  (exactly, while the major is 0), with `pixel_format` 1 and `rotation` 0;
+  (0.2 and 0.3, while the major is 0), with `pixel_format` 1 and `rotation`
+  0; the layer map only with 0.3+ and capability bit 2;
 - persist flags and `ERASE_STORAGE` are only sent on an explicit user action
-  ("Save as startup image", `display send --save`, `display boot`,
-  `display erase`); the app refuses them when capability bit 0 is clear.
+  ("Save as startup image", `display send --save`, `display boot`, a
+  layer's slot, `display layer`, `display erase`); the app refuses them
+  when capability bit 0 is clear (layer images then stay in RAM);
 
 ## Example
 
-GET_INFO, `seq = 0x01`, on `khor_mtt` with module 0.2.0, showing slot 3,
+GET_INFO, `seq = 0x01`, on `khor_mtt` with module 0.2.0 (module 0.3.0
+answers `00 03` in bytes 5–6, `05 00` in 19–20 and `00 03 00` in 21–23), showing slot 3,
 which is also the startup image; slots 0 and 3 are saved, the last write
 took 48 ms:
 
