@@ -150,6 +150,11 @@ impl eframe::App for KeebScreenApp {
                 "Reading and editing the keymap over VIA/Vial is planned for phase 2 of the roadmap.",
             ),
         });
+
+        if let Some(dump) = self.devices.take_explorer_file() {
+            self.explorer.load(dump);
+            self.section = Section::Explorer;
+        }
     }
 }
 
@@ -175,6 +180,7 @@ mod tests {
     fn all_ui_glyphs_are_covered() {
         const SOURCES: &[&str] = &[
             include_str!("app.rs"),
+            include_str!("bootsel.rs"),
             include_str!("devices.rs"),
             include_str!("explorer.rs"),
             include_str!("image_panel.rs"),

@@ -6,11 +6,12 @@
 //!
 //! Only the read-side commands of [`super::Command`] can be sent.
 
+pub use nusb::DeviceInfo;
 use nusb::descriptors::TransferType;
 use nusb::transfer::{
     Buffer, Bulk, ControlIn, ControlOut, ControlType, Direction, In, Out, Recipient,
 };
-use nusb::{DeviceInfo, DeviceSelector, Endpoint, Interface};
+use nusb::{DeviceSelector, Endpoint, Interface};
 
 use super::{
     Command, CommandStatus, Exclusive, FLASH_BASE, FlashSize, INTERFACE_CLASS, RP2040_BOOTSEL_PID,

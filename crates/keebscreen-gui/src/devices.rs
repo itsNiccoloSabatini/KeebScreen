@@ -8,7 +8,8 @@ use egui::{RichText, Ui};
 use keebscreen_core::device::{Capabilities, DisplayStatus};
 use keebscreen_core::transport::HidInterfaceInfo;
 
-use crate::platform::Inbox;
+use crate::bootsel::BootselPanel;
+use crate::platform::{Inbox, LoadedFile};
 use crate::widgets::{Tone, badge};
 
 /// How long to wait for each probe answer.
@@ -29,9 +30,15 @@ pub struct DevicesPanel {
     busy: bool,
     scanned: bool,
     error: Option<String>,
+    bootsel: BootselPanel,
 }
 
 impl DevicesPanel {
+    /// A flash dump the user asked to open in the firmware explorer.
+    pub fn take_explorer_file(&mut self) -> Option<LoadedFile> {
+        self.bootsel.take_explorer_file()
+    }
+
     pub fn ui(&mut self, ui: &mut Ui) {
         if let Some(result) = self.inbox.take() {
             self.busy = false;
@@ -64,6 +71,8 @@ impl DevicesPanel {
             {
                 self.busy = true;
                 backend::scan(ui.ctx(), &self.inbox);
+                #[cfg(not(target_arch = "wasm32"))]
+                self.bootsel.refresh();
             }
             if self.busy {
                 ui.spinner();
@@ -84,17 +93,17 @@ impl DevicesPanel {
         }
         ui.add_space(8.0);
 
-        if self.entries.is_empty() {
-            if self.scanned && !self.busy {
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            if self.entries.is_empty() && self.scanned && !self.busy {
                 ui.label("No raw HID keyboard found.");
             }
-            return;
-        }
-        egui::ScrollArea::vertical().show(ui, |ui| {
             for entry in &self.entries {
                 device_card(ui, entry);
                 ui.add_space(6.0);
             }
+            ui.add_space(12.0);
+            ui.separator();
+            self.bootsel.ui(ui);
         });
     }
 }

@@ -11,6 +11,7 @@
 )]
 
 mod app;
+mod bootsel;
 mod devices;
 mod explorer;
 mod image_panel;
